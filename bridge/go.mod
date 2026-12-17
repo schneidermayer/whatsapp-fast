@@ -1,4 +1,4 @@
-module github.com/schneidermayer/wahtsapp-fast/bridge
+module github.com/schneidermayer/whatsapp-fast/bridge
 
 go 1.26.0
 

@@ -93,17 +93,19 @@ final class StoreTests: XCTestCase {
     }
 
     @MainActor func testMigratesLegacyDataDirectory() throws {
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmp) }
+        for legacyName in ["wahtsapp-fast", "wahtsapp-lite"] {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmp) }
 
-        let legacy = tmp.appendingPathComponent("wahtsapp-lite")
-        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
-        try Data("ok".utf8).write(to: legacy.appendingPathComponent("chats.sqlite"))
+            let legacy = tmp.appendingPathComponent(legacyName)
+            try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+            try Data("ok".utf8).write(to: legacy.appendingPathComponent("chats.sqlite"))
 
-        let resolved = try Store.resolveDataDirectory(in: tmp)
-        XCTAssertEqual(resolved.lastPathComponent, "wahtsapp-fast")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: resolved.appendingPathComponent("chats.sqlite").path))
+            let resolved = try Store.resolveDataDirectory(in: tmp)
+            XCTAssertEqual(resolved.lastPathComponent, "whatsapp-fast")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: resolved.appendingPathComponent("chats.sqlite").path))
+        }
     }
 }

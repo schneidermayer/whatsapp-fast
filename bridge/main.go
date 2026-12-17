@@ -29,7 +29,7 @@ func main() {
 		emit(failure("", errors.New("Expected an absolute app data directory")))
 		os.Exit(1)
 	}
-	store.SetOSInfo("wahtsapp-fast", [3]uint32{0, 1, 0})
+	store.SetOSInfo("whatsapp-fast", [3]uint32{0, 1, 0})
 	if err := run(ctx, os.Args[1], os.Stdin, emit); err != nil {
 		emit(failure("", err))
 		os.Exit(1)
@@ -58,7 +58,7 @@ func run(ctx context.Context, root string, in io.Reader, emit func(any)) error {
 	}
 	defer lock.Close()
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return errors.New("Another copy of wahtsapp-fast is already using this device")
+		return errors.New("Another copy of whatsapp-fast is already using this device")
 	}
 	commands := requests(ctx, in, emit)
 	for ctx.Err() == nil {

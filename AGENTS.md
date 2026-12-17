@@ -1,4 +1,4 @@
-# wahtsapp-fast
+# whatsapp-fast
 
 ## Git workflow
 - Always work on `main`. Pull before the task starts, pull again before pushing (`git fetch && git pull --no-rebase`), then push to `main`.
@@ -16,7 +16,7 @@ Format it as `<latest release tag>-<commits since that tag>` (or `0.0-<total com
 For example, 25 commits after 1.0 gives `1.0-25`.
 
 Change `Quit <app name>` to `Quit <app name> <version>`.
-For example, `Quit wahtsapp-fast 0.0-12`.
+For example, `Quit whatsapp-fast 0.0-12`.
 
 ## Testing
 - Keep an intact test pyramid with unit tests, integration tests (`make test`), native UI tests (`make ui-test`), and end-to-end tests (`make e2e-test`).

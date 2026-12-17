@@ -1,4 +1,4 @@
-# <img src="docs/assets/icon.png" width="50" align="center" alt=""> wahtsapp-fast
+# <img src="docs/assets/icon.png" width="50" align="center" alt=""> whatsapp-fast
 
 A lightweight, unofficial WhatsApp client for macOS 14+. SwiftUI and AppKit render the interface. A bundled Go helper uses [whatsmeow](https://github.com/tulir/whatsmeow) to link to your phone.
 
@@ -6,7 +6,7 @@ A lightweight, unofficial WhatsApp client for macOS 14+. SwiftUI and AppKit rend
 
 ## Get started
 
-Build with Xcode 16 or newer and Go 1.26 or newer. The installer quits any running copy, replaces `~/Applications/wahtsapp-fast.app` and opens it.
+Build with Xcode 16 or newer and Go 1.26 or newer. The installer quits any running copy, replaces `~/Applications/whatsapp-fast.app` and opens it.
 
 ```sh
 make install
@@ -23,11 +23,11 @@ Close the window with **⌘W** to keep receiving messages. Click the Dock icon t
 - **Groups** · Type @ and select a member to mention them. Click the header to view members or leave. Admins can rename the group, add and remove members and manage admin roles.
 - **Media** · Drag a file into the composer, use ⌘U or record an audio attachment with the microphone. Click a received file to download it, then click again for Quick Look. Right-click a downloaded file to save a copy.
 - **Updates** · View 24-hour statuses, reply privately, or post text, photos and videos. Check your status privacy on your phone before posting. The helper uses your WhatsApp audience and can fall back to all named contacts when WhatsApp returns no list.
-- **Calls** · Review recent calls, open call links and decline incoming direct calls. Voice, video, answering and screen sharing require the official WhatsApp app. wahtsapp-fast opens a direct chat when the phone number is available. For groups and hidden numbers, select the chat in WhatsApp, then start the call. Use the video call controls to share your screen.
+- **Calls** · Review recent calls, open call links and decline incoming direct calls. Voice, video, answering and screen sharing require the official WhatsApp app. whatsapp-fast opens a direct chat when the phone number is available. For groups and hidden numbers, select the chat in WhatsApp, then start the call. Use the video call controls to share your screen.
 
 ## Local data and limits
 
-The app keeps device keys, cached messages and downloaded media in `~/Library/Application Support/wahtsapp-fast/` without a separate database passphrase. Use **Settings → Log out** to unlink and clear the local cache. Original files you attached stay where you saved them.
+The app keeps device keys, cached messages and downloaded media in `~/Library/Application Support/whatsapp-fast/` without a separate database passphrase. Use **Settings → Log out** to unlink and clear the local cache. Original files you attached stay where you saved them.
 
 Stars, pins, mute and archive settings are local. Drafts last until quit. View-once media stays on the phone. History depends on what the linked device receives. Poll voting, Channels and subscriptions are outside this build.
 
@@ -37,7 +37,7 @@ The QR handshake and reconnect have been tested against WhatsApp. Messaging, gro
 
 Measured on an Apple M3 Max (arm64 release build):
 
-| Metric | wahtsapp-fast | WhatsApp 27.1.19 | Notes |
+| Metric | whatsapp-fast | WhatsApp 27.1.19 | Notes |
 | --- | --- | --- | --- |
 | Memory footprint | **48 MiB** (peak 49 MiB) | — | `footprint` physical footprint |
 | CPU / GPU (idle) | **~0% CPU · 0 ms GPU** | — | Native SwiftUI/AppKit + event-driven Go helper |
@@ -45,7 +45,7 @@ Measured on an Apple M3 Max (arm64 release build):
 | Load 80 messages / Search (50 hits) | **0.39 ms / 2.85 ms** | — | Median of 100 warm runs (`make benchmark`, 10,000 rows inserted in 78 ms) |
 | Disk space (app bundle) | **18.8 MiB** (**98% less**) | 928 MiB | `du -sk` including `wa-bridge`, excluding user data |
 
-![wahtsapp-fast footprint, startup, DB latency, and disk usage vs WhatsApp](docs/assets/performance.svg)
+![whatsapp-fast footprint, startup, DB latency, and disk usage vs WhatsApp](docs/assets/performance.svg)
 
 ## Development
 
@@ -63,7 +63,7 @@ AI-authored and AI-assisted pull requests are welcome. Read [AGENTS.md](AGENTS.m
 | `make e2e-test CASE=chat` | Send a demo message in the packaged app, switch chats and reload it |
 | `make e2e-test CASE=pairing` | Live QR generation, reconnect and shutdown in an isolated temporary device store |
 
-Omit `CASE` to run a full suite when requested or releasing. Quit wahtsapp-fast before running native UI or chat tests. They use macOS Accessibility to control a dedicated demo process. The pairing test needs a network connection and never scans a code.
+Omit `CASE` to run a full suite when requested or releasing. Quit whatsapp-fast before running native UI or chat tests. They use macOS Accessibility to control a dedicated demo process. The pairing test needs a network connection and never scans a code.
 
 `make app` builds an ad hoc signed bundle. Its Quit menu shows the latest release tag and commit distance, or `0.0-<commit count>` before the first tag.
 

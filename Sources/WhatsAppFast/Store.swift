@@ -106,10 +106,15 @@ final class Store: ObservableObject {
             for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true
         )
-        let folder = base.appendingPathComponent("wahtsapp-fast")
-        let legacy = base.appendingPathComponent("wahtsapp-lite")
-        if !fileManager.fileExists(atPath: folder.path), fileManager.fileExists(atPath: legacy.path) {
-            try fileManager.moveItem(at: legacy, to: folder)
+        let folder = base.appendingPathComponent("whatsapp-fast")
+        if !fileManager.fileExists(atPath: folder.path) {
+            for oldName in ["wahtsapp-fast", "wahtsapp-lite"] {
+                let legacy = base.appendingPathComponent(oldName)
+                if fileManager.fileExists(atPath: legacy.path) {
+                    try fileManager.moveItem(at: legacy, to: folder)
+                    break
+                }
+            }
         }
         return folder
     }

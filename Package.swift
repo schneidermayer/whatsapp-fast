@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "wahtsapp-fast",
+    name: "whatsapp-fast",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "wahtsapp-fast", targets: ["WhatsAppFast"])],
+    products: [.executable(name: "whatsapp-fast", targets: ["WhatsAppFast"])],
     targets: [
         .executableTarget(name: "WhatsAppFast"),
         .testTarget(name: "WhatsAppFastTests", dependencies: ["WhatsAppFast"])

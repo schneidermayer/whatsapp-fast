@@ -1,10 +1,9 @@
 #!/bin/bash
 set -euo pipefail
-app=wahtsapp-fast
+app=whatsapp-fast
 destination="$HOME/Applications/$app.app"
-legacy="$HOME/Applications/wahtsapp-lite.app"
 mkdir -p "$HOME/Applications"
-for proc in wahtsapp-lite "$app"; do
+for proc in wahtsapp-lite wahtsapp-fast "$app"; do
     if pgrep -x "$proc" >/dev/null; then
         /usr/bin/swift - "$proc" <<'SWIFT'
 import AppKit
@@ -21,7 +20,7 @@ stage="$(mktemp -d "$HOME/Applications/.$app.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 ditto ".build/$app.app" "$stage/$app.app"
 codesign --verify --deep --strict "$stage/$app.app"
-rm -rf "$legacy"
+rm -rf "$HOME/Applications/wahtsapp-lite.app" "$HOME/Applications/wahtsapp-fast.app"
 if [ -e "$destination" ]; then mv "$destination" "$stage/previous.app"; fi
 if ! mv "$stage/$app.app" "$destination"; then
     if [ -e "$stage/previous.app" ]; then mv "$stage/previous.app" "$destination"; fi
