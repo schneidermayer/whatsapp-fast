@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="jade" x2="0%" y2="100%">
+      <stop stop-color="#20c580"/>
+      <stop offset="1" stop-color="#008558"/>
+    </linearGradient>
+    <linearGradient id="pearl" x2="0%" y2="100%">
+      <stop stop-color="#fff"/>
+      <stop offset=".35" stop-color="#f5fff9"/>
+      <stop offset="1" stop-color="#baf4da"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="35%" y2="100%">
+      <stop stop-color="#fff" stop-opacity=".6"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#004937" stop-opacity=".18"/>
+    </linearGradient>
+    <path id="tile" d="M95 25H161C210 25 231 46 231 95V161C231 210 210 231 161 231H95C46 231 25 210 25 161V95C25 46 46 25 95 25Z"/>
+  </defs>
+
+  <use href="#tile" y="2" fill="#003d2e" opacity=".16"/>
+  <use href="#tile" fill="url(#jade)" stroke="url(#rim)" stroke-width="2"/>
+  <path fill="url(#pearl)" fill-rule="evenodd"
+        d="M57 200L67 164A73 73 0 1 1 96 191Z M74 183L97 177A60 60 0 1 0 81 162Z"/>
+  <path fill="url(#pearl)" d="M111 91C92 89 89 109 100 127C110 146 126 159 144 162C158 165 166 155 166 146L148 137Q146 136 144 138L138 144C133 150 109 126 113 120L120 112Q121 111 120 109Z"/>
+</svg>

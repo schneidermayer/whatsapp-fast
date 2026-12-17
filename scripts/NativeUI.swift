@@ -1,0 +1,146 @@
+// Run from the repository root with make ui-test or make e2e-test CASE=chat.
+// All Accessibility operations target a newly launched offline demo by PID.
+import AppKit
+import ApplicationServices
+
+struct Failure: Error, CustomStringConvertible {
+    let description: String
+    init(_ text: String) { description = text }
+}
+
+func read(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(element, key as CFString, &value)
+    return value
+}
+
+func find(_ node: AXUIElement, _ match: (AXUIElement) -> Bool) -> AXUIElement? {
+    if match(node) { return node }
+    for child in read(node, "AXChildren") as? [AXUIElement] ?? [] {
+        if let result = find(child, match) { return result }
+    }
+    return nil
+}
+
+func wait(_ description: String, _ condition: () -> Bool) throws {
+    let deadline = Date().addingTimeInterval(8)
+    while !condition() {
+        if Date() > deadline { throw Failure("Timed out waiting for \(description)") }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+}
+
+final class Fixture {
+    let process = Process()
+    let bundle = URL(fileURLWithPath: ".build/wahtsapp-lite.app")
+    lazy var app = AXUIElementCreateApplication(process.processIdentifier)
+    var window: AXUIElement? { (read(app, "AXWindows") as? [AXUIElement])?.first }
+    func start() throws {
+        process.executableURL = bundle.appendingPathComponent("Contents/MacOS/wahtsapp-lite")
+        process.arguments = ["--demo"]
+        try process.run()
+        try wait("demo window") {
+            guard let window else { return false }
+            return (read(window, "AXTitle") as? String)?.contains("Demo") == true
+        }
+        _ = try element("composer")
+    }
+    func element(_ identifier: String) throws -> AXUIElement {
+        var result: AXUIElement?
+        try wait(identifier) {
+            guard let window else { return false }
+            result = find(window) { read($0, "AXIdentifier") as? String == identifier }
+            return result != nil
+        }
+        return result!
+    }
+    func text(_ expected: String) throws {
+        try wait(expected) {
+            guard let window else { return false }
+            return find(window) { read($0, "AXValue") as? String == expected } != nil
+        }
+    }
+    func press(_ node: AXUIElement) throws {
+        guard AXUIElementPerformAction(node, "AXPress" as CFString) == .success else { throw Failure("AXPress failed") }
+    }
+    func enter(_ value: String) throws {
+        let field = try element("composer")
+        guard AXUIElementSetAttributeValue(field, "AXValue" as CFString, value as CFString) == .success else {
+            throw Failure("Cannot set composer value")
+        }
+    }
+    func lifecycle() throws {
+        try enter("Keep this draft")
+        guard let window, let close = read(window, "AXCloseButton") else { throw Failure("Missing close button") }
+        try press(close as! AXUIElement)
+        try wait("window close") { self.window == nil }
+        guard process.isRunning else { throw Failure("App quit on close") }
+        let reopen = Process()
+        reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        reopen.arguments = [bundle.path]
+        try reopen.run()
+        reopen.waitUntilExit()
+        try wait("same process to reopen") { self.window != nil }
+        guard try read(element("composer"), "AXValue") as? String == "Keep this draft" else {
+            throw Failure("Draft lost on reopen")
+        }
+    }
+    func navigation() throws {
+        try press(element("tab.Calls"))
+        try text("Calls")
+        try press(element("tab.Updates"))
+        try text("Updates")
+        try press(element("tab.Chats"))
+        _ = try element("composer")
+        try press(element("settings"))
+        try text("Settings")
+    }
+    func group() throws {
+        try press(element("chatInfo"))
+        try text("3 members")
+        try text("Admin")
+    }
+    func chat() throws {
+        try enter("hello from the offline test")
+        try press(element("send"))
+        try text("hello from the offline test")
+        try press(element("row.41790000001@s.whatsapp.net"))
+        try text("Just sent you the rough mix 🎧")
+        try press(element("row.12000@g.us"))
+        try text("hello from the offline test")
+    }
+    func stop() {
+        if process.isRunning {
+            NSRunningApplication(processIdentifier: process.processIdentifier)?.terminate()
+            for _ in 0..<20 where process.isRunning { Thread.sleep(forTimeInterval: 0.1) }
+            if process.isRunning { process.terminate() }
+        }
+    }
+}
+
+do {
+    guard AXIsProcessTrusted() else { throw Failure("The test runner needs Accessibility access.") }
+    guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.schneidermayer.wahtsapp-lite").isEmpty
+    else {
+        throw Failure("Quit wahtsapp-lite before UI testing to isolate the demo.")
+    }
+    guard CommandLine.arguments.count > 1 else { throw Failure("Choose ui or e2e.") }
+    let cases = CommandLine.arguments[1] == "ui" ? ["navigation", "lifecycle", "group"] : ["chat"]
+    let tests = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2)) : cases
+    for name in tests {
+        guard cases.contains(name) else { throw Failure("Unknown case: \(name)") }
+        let fixture = Fixture()
+        defer { fixture.stop() }
+        try fixture.start()
+        switch name {
+        case "group": try fixture.group()
+        case "navigation": try fixture.navigation()
+        case "lifecycle": try fixture.lifecycle()
+        default: try fixture.chat()
+        }
+        print("PASS \(name)")
+    }
+} catch {
+    fputs("\(error)\n", stderr)
+    exit(1)
+}

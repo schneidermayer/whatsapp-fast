@@ -1,0 +1,94 @@
+import XCTest
+
+@testable import WhatsAppLite
+
+final class StoreTests: XCTestCase {
+    func testClickableWebLinks() {
+        let rich = MessageLinks.add(to: AttributedString("🎧 https://example.org/a and file:///tmp/a.txt"))
+        XCTAssertEqual(rich.runs.compactMap { $0.link?.absoluteString }, ["https://example.org/a"])
+    }
+
+    func testDeviceProtocol() throws {
+        let wire = #"{"type":"connection","state":"online","self":"123@s.whatsapp.net"}"#
+        let online = try JSONDecoder().decode(Event.self, from: Data(wire.utf8))
+        XCTAssertEqual(online.`self`, "123@s.whatsapp.net")
+        let rows =
+            #"{"type":"messages","history":true,"messages":[{"id":"123","chat":"456@g.us","sender":"555@lid","mine":false,"time":100,"name":"A","kind":"text","text":"😀","unread":true}]}"#
+        let batch = try JSONDecoder().decode(Event.self, from: Data(rows.utf8))
+        let db = try Database()
+        try db.ingest(XCTUnwrap(batch.messages), unread: false)
+        XCTAssertEqual(try db.summaries().first?.unread, 1)
+        let request = Request(type: "react", chat: "456@g.us", text: "❤️", message: batch.messages?.first)
+        let outbound = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        XCTAssertEqual(outbound["text"] as? String, "❤️")
+        XCTAssertEqual((outbound["message"] as? [String: Any])?["id"] as? String, "123")
+    }
+
+    func testMentionMappingAndAttachmentTypes() {
+        let (body, ids) = Composition.encode(
+            "Hi @Mia Keller and @Jo", names: ["Jo": "2@lid", "Mia Keller": "1@s.whatsapp.net", "Noah": "3@lid"])
+        XCTAssertEqual(body, "Hi @1 and @2")
+        XCTAssertEqual(Set(ids), ["1@s.whatsapp.net", "2@lid"])
+        XCTAssertEqual(Composition.kind(nil), "text")
+        for (ext, kind) in ["JPEG": "image", "mp4": "video", "m4a": "audio", "pdf": "document"] {
+            XCTAssertEqual(Composition.kind(URL(fileURLWithPath: "/example." + ext)), kind)
+        }
+    }
+
+    @MainActor func testInternationalNumbers() async {
+        XCTAssertEqual(RecipientView.phoneID("+41 (79) 000-00-01"), "41790000001@s.whatsapp.net")
+        for bad in ["+", "", "+04", "tel:41790000001", "1111111111111111", "123@g.us"] {
+            XCTAssertNil(RecipientView.phoneID(bad))
+        }
+    }
+
+    @MainActor func testGroupChatLifecycle() async throws {
+        let store = Store(demo: true)
+        try store.start()
+        defer { store.stop() }
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<120 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("No store update")
+        }
+        try await wait { !store.thread.isEmpty }
+        let m = try XCTUnwrap(store.thread.first)
+        let peer = m.sender
+        store.send(Request(type: "createGroup", text: "Test", members: [peer]))
+        let group = try XCTUnwrap(store.selected)
+        XCTAssertEqual(store.contacts[group]?.admins, [store.user])
+        store.send(Request(type: "groupAction", chat: group, text: "New", kind: "rename"))
+        XCTAssertEqual(store.name(group), "New")
+        let member = "555@lid"
+        for kind in ["add", "promote", "demote", "remove"] {
+            store.send(Request(type: "groupAction", chat: group, kind: kind, members: [member]))
+            XCTAssertEqual(store.contacts[group]?.admins?.contains(member), kind == "promote")
+            XCTAssertEqual(store.contacts[group]?.members?.contains(member), kind != "remove")
+        }
+        store.send(Request(type: "forward", chat: group, message: m))
+        try await wait { store.thread.first?.forwarded == true }
+        let forwarded = try XCTUnwrap(store.thread.first)
+        XCTAssertEqual(forwarded.text, m.text)
+        store.send(Request(type: "send", chat: group, text: "reply", message: forwarded))
+        try await wait { store.thread.last?.quote == forwarded.id }
+        let reply = try XCTUnwrap(store.thread.last)
+        store.send(Request(type: "edit", chat: group, text: "edited", message: reply))
+        store.send(Request(type: "react", chat: group, text: "🔥", message: reply))
+        store.star(reply)
+        try await wait { store.thread.last?.starred == true && store.thread.last?.reactions?["me"] == "🔥" }
+        XCTAssertEqual(store.thread.last?.text, "edited")
+        store.receive(Event(type: "typing", chat: group, sender: peer, active: true))
+        XCTAssertEqual(store.typing[group], peer)
+        store.receive(Event(type: "typing", chat: group, sender: peer, active: false))
+        XCTAssertNil(store.typing[group])
+        store.send(Request(type: "delete", chat: group, message: reply))
+        try await wait { store.thread.last?.kind == "delete" }
+        store.send(Request(type: "groupAction", chat: group, kind: "leave"))
+        XCTAssertNil(store.selected)
+        store.receive(Event(type: "connection", state: "loggedOut"))
+        XCTAssertTrue(store.contacts.isEmpty && store.thread.isEmpty && store.chats.isEmpty)
+    }
+}
