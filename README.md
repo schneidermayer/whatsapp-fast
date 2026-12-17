@@ -40,19 +40,19 @@ The QR handshake and reconnect have been tested against WhatsApp. Messaging, syn
 
 ## Performance
 
-Measured side-by-side on an Apple M3 Max (macOS 27.2.1), full app process tree at idle and during a 10 s UI reflow stress test (120 continuous window resize steps via `./scripts/stress-benchmark.py`):
+Measured on an Apple M3 Max running macOS 27.2.1, with the helper included in whatsapp-fast’s totals. The resize test uses 120 window changes over 10 seconds (`./scripts/stress-benchmark.py`). CPU figures are the median over eight idle seconds and the mean during resizing. GPU counters exclude WindowServer compositing.
 
-| Metric | whatsapp-fast | WhatsApp 27.1.19 | Difference |
-| --- | --- | --- | --- |
-| Memory footprint (idle) | **58.0 MiB** (2 processes) | 193.0 MiB (1 process) | **69.9% less** |
-| Memory peak (10 s stress) | **66.0 MiB** | 201.0 MiB | **67.2% less** |
-| CPU (idle / 10 s stress) | **0.0% / 17.1%** (peak 23.8%) | 0.0% / 33.9% (peak 43.9%) | **2.0× less stress CPU** |
-| Resize latency (median / p95) | **3.77 ms / 6.63 ms** | 20.23 ms / 27.40 ms | **5.4× faster reflow** |
-| Direct Metal GPU (idle / stress) | **0 ms / 0 ms** | 0 ms / 0 ms | WindowServer compositing only |
-| Startup (launch → window) | **413 ms** | 7,133 ms | **17.3× faster** |
-| Disk space (app bundle) | **18.8 MiB** | 927.6 MiB | **98.0% less** |
+| Metric | whatsapp-fast | WhatsApp 27.1.19 |
+| --- | ---: | ---: |
+| Idle memory footprint | **54 MiB** | 198 MiB |
+| Peak sampled memory during resizing | **55 MiB** | 199 MiB |
+| CPU, idle / resizing | **0.0% / 16.8%** | 0.0% / 36.9% |
+| Direct GPU time, idle / resizing | 0 ms / 0 ms | 0 ms / 0 ms |
+| Resize request, median / p95 | **4.44 ms / 7.32 ms** | 23.29 ms / 32.27 ms |
+| Launch to first window | 282 ms | Not measured in this run |
+| App bundle | **20.3 MiB** | 927.6 MiB |
 
-![whatsapp-fast vs WhatsApp idle and stress footprint, startup, and disk usage](docs/assets/performance.svg)
+![whatsapp-fast vs WhatsApp memory, CPU, resize time and disk usage](docs/assets/performance.svg)
 
 The local SQLite benchmark (`make benchmark`) inserted 10,000 rows in 68 ms. Across 100 warm runs, median latency was **0.42 ms** to load 80 messages and **2.70 ms** to search 50 hits.
 

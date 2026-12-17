@@ -4,7 +4,9 @@ import argparse, json, os, re, statistics, subprocess, tempfile, threading, time
 from pathlib import Path
 
 AX_SWIFT = r"""
-import ApplicationServices, CoreGraphics, Foundation
+import ApplicationServices
+import CoreGraphics
+import Foundation
 guard CommandLine.arguments.count >= 4, let pid = Int32(CommandLine.arguments[1]),
       let steps = Int(CommandLine.arguments[2]), let dur = Double(CommandLine.arguments[3]) else { exit(2) }
 let app = AXUIElementCreateApplication(pid)
