@@ -65,6 +65,8 @@ final class Fixture {
     }
     func enter(_ value: String, in identifier: String = "composer") throws {
         let field = try element(identifier)
+        AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
+        try wait("composer focus") { read(field, "AXFocused") as? Bool == true }
         guard AXUIElementSetAttributeValue(field, "AXValue" as CFString, value as CFString) == .success else {
             throw Failure("Cannot set composer value")
         }
@@ -80,8 +82,6 @@ final class Fixture {
     }
     func insertBreak(in identifier: String) throws {
         let field = try element(identifier)
-        AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
-        try wait("composer focus") { read(field, "AXFocused") as? Bool == true }
         try enter("firstsecond", in: identifier)
         var caret = CFRange(location: 5, length: 0)
         let selection = AXValueCreate(.cfRange, &caret)!
@@ -139,21 +139,30 @@ final class Fixture {
         try text("Admin")
     }
     func chat() throws {
-        try enter("hello from the offline test")
-        try press(element("row.41790000001@s.whatsapp.net"))
-        try text("Just sent you the rough mix 🎧")
-        try enter("private draft")
-        try press(element("row.12000@g.us"))
-        try text("hello from the offline test")
-        try press(element("send"))
-        try text("hello from the offline test")
-        try press(element("row.41790000001@s.whatsapp.net"))
-        try text("private draft")
-        try press(element("row.12000@g.us"))
-        try text("hello from the offline test")
-        guard try read(element("composer"), "AXValue") as? String == "" else {
-            throw Failure("Sent draft was restored")
+        func expectDraft(_ expected: String) throws {
+            try wait("composer value '\(expected)'") {
+                guard let window, let field = find(window, { read($0, "AXIdentifier") as? String == "composer" })
+                else { return false }
+                return read(field, "AXValue") as? String == expected
+            }
         }
+        let message = "hello from the offline test"
+        try enter(message)
+        try expectDraft(message)
+        try press(element("row.41790000001@s.whatsapp.net"))
+        try expectDraft("")
+        try enter("private draft")
+        try expectDraft("private draft")
+        try press(element("row.12000@g.us"))
+        try expectDraft(message)
+        try press(element("send"))
+        try expectDraft("")
+        try text(message)
+        try press(element("row.41790000001@s.whatsapp.net"))
+        try expectDraft("private draft")
+        try press(element("row.12000@g.us"))
+        try expectDraft("")
+        try text(message)
     }
     func stop() {
         if process.isRunning {

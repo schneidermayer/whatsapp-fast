@@ -250,6 +250,7 @@ struct Composer: View {
         return tail.contains(where: \.isWhitespace) ? nil : tail
     }
     private func updateDraft(_ text: String) {
+        guard text != draft else { return }
         draft = text
         store.setDraft(text, for: chat)
         if !text.isEmpty && focus { store.typingIn(chat) }
