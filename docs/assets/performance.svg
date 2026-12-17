@@ -1,37 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="560" height="218" viewBox="0 0 560 218" role="img" aria-labelledby="title">
-  <title id="title">whatsapp-fast footprint, startup, DB latency, and disk usage vs WhatsApp</title>
-  <rect width="560" height="218" rx="12" fill="#0f171a"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="206" viewBox="0 0 560 206" role="img" aria-labelledby="title">
+  <title id="title">whatsapp-fast vs WhatsApp footprint, startup, and disk usage</title>
+  <rect width="560" height="206" rx="12" fill="#0f171a"/>
   <g font-family="-apple-system, BlinkMacSystemFont, system-ui, sans-serif" font-size="13" fill="#e6f0f2">
-    <text x="20" y="28" font-weight="600" fill="#5be3b5">whatsapp-fast</text>
-    <text x="540" y="28" text-anchor="end" font-size="11" fill="#8ca3ab">Apple M3 Max · native + Go helper</text>
+    <text x="20" y="28" font-weight="600" fill="#5be3b5">whatsapp-fast vs WhatsApp</text>
+    <text x="540" y="28" text-anchor="end" font-size="11" fill="#8ca3ab">Apple M3 Max · lower is better</text>
 
-    <text x="20" y="60">Memory footprint</text>
-    <rect x="165" y="49" width="235" height="12" rx="4" fill="#1e2d33"/>
-    <rect x="165" y="49" width="44" height="12" rx="4" fill="#35ce91"/>
-    <text x="540" y="60" text-anchor="end" font-weight="600" fill="#5be3b5">48 MiB</text>
+    <text x="20" y="60">Idle memory</text>
+    <rect x="145" y="49" width="215" height="10" rx="3" fill="#1e2d33"/>
+    <rect x="145" y="49" width="64.6" height="10" rx="3" fill="#35ce91"/>
+    <rect x="145" y="62" width="215" height="6" rx="2" fill="#6b8599"/>
+    <text x="540" y="60" text-anchor="end" font-weight="600" fill="#5be3b5">58.0 <tspan fill="#8ca3ab" font-weight="400">vs 193.0 MiB</tspan></text>
 
-    <text x="20" y="88">Idle CPU / GPU</text>
-    <rect x="165" y="77" width="235" height="12" rx="4" fill="#1e2d33"/>
-    <rect x="165" y="77" width="4" height="12" rx="2" fill="#35ce91"/>
-    <text x="540" y="88" text-anchor="end" font-weight="600" fill="#5be3b5">~0% · 0 ms</text>
+    <text x="20" y="98">Idle CPU / GPU</text>
+    <rect x="145" y="87" width="215" height="10" rx="3" fill="#1e2d33"/>
+    <rect x="145" y="87" width="4" height="10" rx="2" fill="#35ce91"/>
+    <text x="540" y="98" text-anchor="end" font-weight="600" fill="#5be3b5">0.0% <tspan fill="#8ca3ab" font-weight="400">· 0 ms GPU</tspan></text>
 
-    <text x="20" y="116">Startup</text>
-    <rect x="165" y="105" width="235" height="12" rx="4" fill="#1e2d33"/>
-    <rect x="165" y="105" width="38" height="12" rx="4" fill="#52b8f5"/>
-    <text x="540" y="116" text-anchor="end" font-weight="600">&lt; 250 ms</text>
+    <text x="20" y="134">Startup</text>
+    <rect x="145" y="123" width="215" height="10" rx="3" fill="#1e2d33"/>
+    <rect x="145" y="123" width="12.4" height="10" rx="3" fill="#52b8f5"/>
+    <rect x="145" y="136" width="215" height="6" rx="2" fill="#6b8599"/>
+    <text x="540" y="134" text-anchor="end" font-weight="600">413 <tspan fill="#8ca3ab" font-weight="400">vs 7,133 ms</tspan></text>
 
-    <text x="20" y="144">Load 80 / Search 50</text>
-    <rect x="165" y="133" width="235" height="12" rx="4" fill="#1e2d33"/>
-    <rect x="165" y="133" width="26" height="12" rx="4" fill="#52b8f5"/>
-    <text x="540" y="144" text-anchor="end" font-weight="600">0.39 ms · 2.85 ms</text>
-
-    <text x="20" y="176">App bundle (fast)</text>
-    <rect x="165" y="165" width="235" height="12" rx="4" fill="#1e2d33"/>
-    <rect x="165" y="165" width="5" height="12" rx="2.5" fill="#35ce91"/>
-    <text x="540" y="176" text-anchor="end" font-weight="600" fill="#5be3b5">18.8 MiB</text>
-
-    <text x="20" y="200" fill="#8ca3ab">WhatsApp 27.1.19</text>
-    <rect x="165" y="189" width="235" height="10" rx="3" fill="#6b8599"/>
-    <text x="540" y="200" text-anchor="end" fill="#8ca3ab">928 MiB</text>
+    <text x="20" y="172">App bundle</text>
+    <rect x="145" y="161" width="215" height="10" rx="3" fill="#1e2d33"/>
+    <rect x="145" y="161" width="4.4" height="10" rx="2" fill="#35ce91"/>
+    <rect x="145" y="174" width="215" height="6" rx="2" fill="#6b8599"/>
+    <text x="540" y="172" text-anchor="end" font-weight="600" fill="#5be3b5">18.8 <tspan fill="#8ca3ab" font-weight="400">vs 927.6 MiB</tspan></text>
   </g>
 </svg>
