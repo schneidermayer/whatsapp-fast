@@ -75,7 +75,8 @@ final class Store: ObservableObject {
     @Published var query = ""
     @Published var chatQuery = ""
     @Published var avatarURLs = [String: URL]()
-    var drafts = [String: String]()
+    private(set) var drafts = [String: String]()
+    private var draftsChanged = false
     var limit = 80
     let demo: Bool
     private var db: Database?
@@ -119,7 +120,7 @@ final class Store: ObservableObject {
         return folder
     }
 
-    func start() throws {
+    func start(demoRoot: URL? = nil) throws {
         if !demo {
             let folder = try Self.resolveDataDirectory()
             try FileManager.default.createDirectory(
@@ -127,11 +128,12 @@ final class Store: ObservableObject {
                 attributes: [.posixPermissions: 0o700])
             root = folder
         }
-        let cache = try Database(root: root)
+        let cache = try Database(root: demo ? demoRoot : root)
         db = cache
         if demo { try seed(cache) }
         storage { db in
             _ = try db.expire()
+            let drafts: [String: String] = try db.load("drafts") ?? [:]
             let people: [String: Contact] = try db.load("contacts") ?? [:]
             let prefs: Preferences = try db.load("prefs") ?? Preferences()
             let calls: [CallRecord] = try db.load("calls") ?? []
@@ -139,6 +141,7 @@ final class Store: ObservableObject {
             let chats = try db.summaries()
             let statuses = try db.list(chat: statusID, limit: 500)
             return { store in
+                store.drafts = drafts
                 store.contacts = people
                 store.prefs = prefs
                 store.calls = calls
@@ -185,6 +188,7 @@ final class Store: ObservableObject {
 
     func stop() {
         expiryTimer?.invalidate()
+        flushDrafts()
         flushMetadata()
         bridge?.stop()
         queue.sync {}
@@ -211,6 +215,18 @@ final class Store: ObservableObject {
             try db.save(key, value)
             return { _ in }
         }
+    }
+
+    func setDraft(_ text: String, for chat: String) {
+        guard selected == chat, edit == nil else { return }
+        drafts[chat] = text.isEmpty ? nil : text
+        draftsChanged = true
+    }
+
+    private func flushDrafts() {
+        guard draftsChanged else { return }
+        save("drafts", drafts)
+        draftsChanged = false
     }
 
     private func scheduleMetadata() {
@@ -284,6 +300,7 @@ final class Store: ObservableObject {
         if section != .groups || !jid.hasSuffix("@g.us") { section = prefs.archived.contains(jid) ? .archived : .chats }
         stopTyping()
         if selected != jid {
+            flushDrafts()
             selected = jid
             quote = nil
             edit = nil
@@ -461,6 +478,7 @@ final class Store: ObservableObject {
                 thread = []
                 results = []
                 drafts = [:]
+                draftsChanged = false
                 prefs = Preferences()
                 pending = [:]
                 failed = [:]

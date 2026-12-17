@@ -182,14 +182,10 @@ struct Composer: View {
                     }
                 } else {
                     HStack {
-                        TextField("Type a message", text: $draft, axis: .vertical)
+                        TextField("Type a message", text: Binding(get: { draft }, set: updateDraft), axis: .vertical)
                             .textFieldStyle(.plain).accessibilityIdentifier("composer").lineLimit(1...7).focused($focus)
                             .font(.system(size: 14))
                             .messageReturn(onSend: submit)
-                            .onChange(of: draft) {
-                                if !draft.isEmpty && focus { store.typingIn(chat) }
-                                if store.edit == nil { store.drafts[chat] = draft }
-                            }
                         Button {
                             focus = true
                             NSApp.orderFrontCharacterPalette(nil)
@@ -253,11 +249,16 @@ struct Composer: View {
         let tail = String(draft[draft.index(after: index)...])
         return tail.contains(where: \.isWhitespace) ? nil : tail
     }
+    private func updateDraft(_ text: String) {
+        draft = text
+        store.setDraft(text, for: chat)
+        if !text.isEmpty && focus { store.typingIn(chat) }
+    }
     private func mention(_ jid: String) {
         guard let index = draft.lastIndex(of: "@") else { return }
         var alias = store.name(jid)
         if let old = aliases[alias], old != jid { alias += " " + jid.prefix(while: { $0 != "@" }).suffix(4) }
-        draft = draft[..<index] + "@" + alias + " "
+        updateDraft(draft[..<index] + "@" + alias + " ")
         aliases[alias] = jid
         focus = true
     }
@@ -275,8 +276,7 @@ struct Composer: View {
                 Request(
                     type: "send", chat: chat, text: text, path: file?.path, kind: Composition.kind(file),
                     mentions: ids, message: store.quote))
-            draft = ""
-            store.drafts[chat] = nil
+            updateDraft("")
             aliases = [:]
             file = nil
             recording = nil

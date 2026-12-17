@@ -140,12 +140,20 @@ final class Fixture {
     }
     func chat() throws {
         try enter("hello from the offline test")
+        try press(element("row.41790000001@s.whatsapp.net"))
+        try text("Just sent you the rough mix 🎧")
+        try enter("private draft")
+        try press(element("row.12000@g.us"))
+        try text("hello from the offline test")
         try press(element("send"))
         try text("hello from the offline test")
         try press(element("row.41790000001@s.whatsapp.net"))
-        try text("Just sent you the rough mix 🎧")
+        try text("private draft")
         try press(element("row.12000@g.us"))
         try text("hello from the offline test")
+        guard try read(element("composer"), "AXValue") as? String == "" else {
+            throw Failure("Sent draft was restored")
+        }
     }
     func stop() {
         if process.isRunning {

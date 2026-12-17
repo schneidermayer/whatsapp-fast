@@ -29,7 +29,7 @@ Close the window with **⌘W** to keep receiving messages. Click the Dock icon t
 
 The app keeps device keys, cached messages and downloaded media in `~/Library/Application Support/whatsapp-fast/` without a separate database passphrase. Use **Settings → Log out** to unlink and clear the local cache. Original files you attached stay where you saved them.
 
-Stars, pins, mute and archive settings are local. Drafts last until quit. View-once media stays on the phone. History depends on what the linked device receives. Poll voting, Channels and subscriptions are outside this build.
+Stars, pins, mute and archive settings are local. Unsent text is saved locally per chat across restarts. Attachments and reply selections are temporary. View-once media stays on the phone. History depends on what the linked device receives. Poll voting, Channels and subscriptions are outside this build.
 
 The QR handshake and reconnect have been tested against WhatsApp. Messaging, group changes and status delivery have been tested with synthetic data. Live account delivery, calls and microphone capture still need verification.
 
@@ -60,7 +60,7 @@ AI-authored and AI-assisted pull requests are welcome. Read [AGENTS.md](AGENTS.m
 | `make ui-test CASE=multiline` | Shift+Return inserts a line break at the caret and Return sends |
 | `make ui-test CASE=statusLines` | Shift+Return in status posts and private replies |
 | `make ui-test CASE=group` | Group details and admin role |
-| `make e2e-test CASE=chat` | Send a demo message in the packaged app, switch chats and reload it |
+| `make e2e-test CASE=chat` | Switch chats with unsent drafts, send a demo message and verify the composer clears |
 | `make e2e-test CASE=pairing` | Live QR generation, reconnect and shutdown in an isolated temporary device store |
 
 Omit `CASE` to run a full suite when requested or releasing. Quit whatsapp-fast before running native UI or chat tests. They use macOS Accessibility to control a dedicated demo process. The pairing test needs a network connection and never scans a code.

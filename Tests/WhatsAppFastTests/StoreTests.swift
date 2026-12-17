@@ -43,6 +43,43 @@ final class StoreTests: XCTestCase {
         }
     }
 
+    @MainActor func testDraftsAcrossRestarts() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func launch() async throws -> Store {
+            let store = Store(demo: true)
+            try store.start(demoRoot: root)
+            for _ in 0..<120 where !store.online { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(store.online)
+            return store
+        }
+
+        let first = try await launch()
+        let group = try XCTUnwrap(first.selected)
+        let peer = "41790000001@s.whatsapp.net"
+        let text = "  Hello 🎧\nsecond line  "
+        first.setDraft(text, for: group)
+        first.open(peer)
+        first.setDraft("private", for: peer)
+        first.stop()
+
+        let second = try await launch()
+        XCTAssertEqual(second.drafts, [group: text, peer: "private"])
+        second.open(group)
+        second.setDraft("", for: group)
+        second.stop()
+
+        let third = try await launch()
+        XCTAssertEqual(third.drafts, [peer: "private"])
+        third.receive(Event(type: "connection", state: "loggedOut"))
+        third.stop()
+        XCTAssertTrue(third.drafts.isEmpty)
+        let saved: [String: String]? = try Database(root: root).load("drafts")
+        XCTAssertNil(saved)
+    }
+
     @MainActor func testGroupChatLifecycle() async throws {
         let store = Store(demo: true)
         try store.start()
