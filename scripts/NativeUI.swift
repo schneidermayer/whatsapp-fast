@@ -63,11 +63,49 @@ final class Fixture {
     func press(_ node: AXUIElement) throws {
         guard AXUIElementPerformAction(node, "AXPress" as CFString) == .success else { throw Failure("AXPress failed") }
     }
-    func enter(_ value: String) throws {
-        let field = try element("composer")
+    func enter(_ value: String, in identifier: String = "composer") throws {
+        let field = try element(identifier)
         guard AXUIElementSetAttributeValue(field, "AXValue" as CFString, value as CFString) == .success else {
             throw Failure("Cannot set composer value")
         }
+    }
+    func returnKey(shift: Bool) throws {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down) else {
+                throw Failure("Could not create Return event")
+            }
+            event.flags = shift ? .maskShift : []
+            event.postToPid(process.processIdentifier)
+        }
+    }
+    func insertBreak(in identifier: String) throws {
+        let field = try element(identifier)
+        AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
+        try wait("composer focus") { read(field, "AXFocused") as? Bool == true }
+        try enter("firstsecond", in: identifier)
+        var caret = CFRange(location: 5, length: 0)
+        let selection = AXValueCreate(.cfRange, &caret)!
+        guard AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, selection) == .success else {
+            throw Failure("Could not place the caret")
+        }
+        try returnKey(shift: true)
+        try wait("Shift+Return to insert a line break at the caret") {
+            read(field, "AXValue") as? String == "first\nsecond"
+        }
+    }
+    func statusLines() throws {
+        try press(element("tab.Updates"))
+        try press(element("status.author.41790000002@s.whatsapp.net"))
+        try insertBreak(in: "status.reply")
+        try press(element("status.new"))
+        try insertBreak(in: "status.text")
+    }
+    func multiline() throws {
+        try insertBreak(in: "composer")
+        let field = try element("composer")
+        try returnKey(shift: false)
+        try wait("Return to clear the draft") { read(field, "AXValue") as? String == "" }
+        try text("first\nsecond")
     }
     func lifecycle() throws {
         try enter("Keep this draft")
@@ -125,7 +163,7 @@ do {
         throw Failure("Quit wahtsapp-lite before UI testing to isolate the demo.")
     }
     guard CommandLine.arguments.count > 1 else { throw Failure("Choose ui or e2e.") }
-    let cases = CommandLine.arguments[1] == "ui" ? ["navigation", "lifecycle", "group"] : ["chat"]
+    let cases = CommandLine.arguments[1] == "ui" ? ["navigation", "lifecycle", "group", "multiline", "statusLines"] : ["chat"]
     let tests = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2)) : cases
     for name in tests {
         guard cases.contains(name) else { throw Failure("Unknown case: \(name)") }
@@ -133,6 +171,8 @@ do {
         defer { fixture.stop() }
         try fixture.start()
         switch name {
+        case "statusLines": try fixture.statusLines()
+        case "multiline": try fixture.multiline()
         case "group": try fixture.group()
         case "navigation": try fixture.navigation()
         case "lifecycle": try fixture.lifecycle()

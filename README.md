@@ -49,6 +49,8 @@ AI-authored and AI-assisted pull requests are welcome. Read [AGENTS.md](AGENTS.m
 | --- | --- |
 | `make ui-test CASE=navigation` | Calls, Updates, Chats and Settings |
 | `make ui-test CASE=lifecycle` | Close, reopen and retain a draft in the same process |
+| `make ui-test CASE=multiline` | Shift+Return inserts a line break at the caret and Return sends |
+| `make ui-test CASE=statusLines` | Shift+Return in status posts and private replies |
 | `make ui-test CASE=group` | Group details and admin role |
 | `make e2e-test CASE=chat` | Send a demo message in the packaged app, switch chats and reload it |
 | `make e2e-test CASE=pairing` | Live QR generation, reconnect and shutdown in an isolated temporary device store |

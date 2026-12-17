@@ -78,7 +78,7 @@ struct UpdatesView: View {
                         store.panel = .status
                     } label: {
                         Image(systemName: "plus.circle").font(.title3)
-                    }.buttonStyle(.plain).help("Add status")
+                    }.buttonStyle(.plain).help("Add status").accessibilityIdentifier("status.new")
                 }.padding(.horizontal).padding(.top, 14)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -157,7 +157,7 @@ struct UpdatesView: View {
             }
             .padding(10).contentShape(Rectangle())
             .background(Color.jade.opacity(active ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityIdentifier("status.author." + author.id)
     }
 }
 
@@ -236,8 +236,10 @@ private struct StatusViewer: View {
                 in: RoundedRectangle(cornerRadius: 12))
             if !message.mine && message.kind != "unsupported" {
                 HStack {
-                    TextField("Reply privately", text: $reply).textFieldStyle(.roundedBorder)
-                        .onSubmit { send(reply) }
+                    TextField("Reply privately", text: $reply, axis: .vertical)
+                        .lineLimit(1...5).textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("status.reply")
+                        .messageReturn { send(reply) }
                     Button {
                         send("❤️")
                     } label: {
@@ -306,6 +308,8 @@ struct NewStatusView: View {
             }
             TextField(file == nil ? "Write a status" : "Add a caption", text: $text, axis: .vertical)
                 .lineLimit(2...5).textFieldStyle(.roundedBorder).focused($editing)
+                .accessibilityIdentifier("status.text")
+                .messageReturn()
             HStack {
                 Button {
                     picking = true

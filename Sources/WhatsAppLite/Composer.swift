@@ -86,6 +86,23 @@ enum Composition {
     }
 }
 
+extension View {
+    func messageReturn(onSend: (() -> Void)? = nil) -> some View {
+        onKeyPress(.return, phases: .down) { press in
+            let editor = NSApp.currentEvent?.window?.firstResponder as? NSTextView
+            guard editor?.hasMarkedText() != true else { return .ignored }
+            if press.modifiers.contains(.shift) {
+                guard let editor else { return .ignored }
+                editor.insertText("\n", replacementRange: editor.selectedRange())
+            } else {
+                guard let onSend else { return .ignored }
+                onSend()
+            }
+            return .handled
+        }
+    }
+}
+
 struct Composer: View {
     @ObservedObject var store: Store
     let chat: String
@@ -168,11 +185,7 @@ struct Composer: View {
                         TextField("Type a message", text: $draft, axis: .vertical)
                             .textFieldStyle(.plain).accessibilityIdentifier("composer").lineLimit(1...7).focused($focus)
                             .font(.system(size: 14))
-                            .onKeyPress(.return, phases: .down) { press in
-                                guard !press.modifiers.contains(.shift) else { return .ignored }
-                                submit()
-                                return .handled
-                            }
+                            .messageReturn(onSend: submit)
                             .onChange(of: draft) {
                                 if !draft.isEmpty && focus { store.typingIn(chat) }
                                 if store.edit == nil { store.drafts[chat] = draft }
