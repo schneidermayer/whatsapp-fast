@@ -98,12 +98,25 @@ final class Store: ObservableObject {
 
     init(demo: Bool) { self.demo = demo }
 
+    static func resolveDataDirectory(
+        in appSupport: URL? = nil,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let base = try appSupport ?? fileManager.url(
+            for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true
+        )
+        let folder = base.appendingPathComponent("wahtsapp-fast")
+        let legacy = base.appendingPathComponent("wahtsapp-lite")
+        if !fileManager.fileExists(atPath: folder.path), fileManager.fileExists(atPath: legacy.path) {
+            try fileManager.moveItem(at: legacy, to: folder)
+        }
+        return folder
+    }
+
     func start() throws {
         if !demo {
-            let folder = try FileManager.default.url(
-                for: .applicationSupportDirectory, in: .userDomainMask,
-                appropriateFor: nil, create: true
-            ).appendingPathComponent("wahtsapp-lite")
+            let folder = try Self.resolveDataDirectory()
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])

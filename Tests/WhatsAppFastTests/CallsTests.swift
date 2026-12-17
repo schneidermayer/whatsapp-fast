@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import WhatsAppLite
+@testable import WhatsAppFast
 
 final class CallsTests: XCTestCase {
     let peer = "12025550100@s.whatsapp.net"

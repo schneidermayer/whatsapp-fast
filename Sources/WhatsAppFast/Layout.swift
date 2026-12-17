@@ -62,7 +62,7 @@ struct RootView: View {
                                         Conversation(store: store, chat: chat).id(chat)
                                     } else {
                                         ContentUnavailableView(
-                                            "wahtsapp-lite", systemImage: "bubble.left.and.bubble.right",
+                                            "wahtsapp-fast", systemImage: "bubble.left.and.bubble.right",
                                             description: Text("Select a chat or press ⌘N to start one."))
                                     }
                                 }

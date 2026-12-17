@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             backing: .buffered, defer: false)
         window = w
         w.isReleasedWhenClosed = false
-        w.title = store.demo ? "wahtsapp-lite — Demo" : "wahtsapp-lite"
+        w.title = store.demo ? "wahtsapp-fast — Demo" : "wahtsapp-fast"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
         w.delegate = self
@@ -87,13 +87,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             bar.submenu = m
             return m
         }
-        let app = menu("wahtsapp-lite")
+        let app = menu("wahtsapp-fast")
         app.addItem(withTitle: "Settings…", action: #selector(settings), keyEquivalent: ",").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "Hide wahtsapp-lite", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Hide wahtsapp-fast", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
         app.addItem(
-            withTitle: "Quit wahtsapp-lite \(version)", action: #selector(NSApplication.terminate(_:)),
+            withTitle: "Quit wahtsapp-fast \(version)", action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q")
         let file = menu("File")
         file.addItem(withTitle: "New Chat…", action: #selector(newChat), keyEquivalent: "n").target = self

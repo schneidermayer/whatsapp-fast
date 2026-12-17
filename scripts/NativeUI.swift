@@ -32,11 +32,11 @@ func wait(_ description: String, _ condition: () -> Bool) throws {
 
 final class Fixture {
     let process = Process()
-    let bundle = URL(fileURLWithPath: ".build/wahtsapp-lite.app")
+    let bundle = URL(fileURLWithPath: ".build/wahtsapp-fast.app")
     lazy var app = AXUIElementCreateApplication(process.processIdentifier)
     var window: AXUIElement? { (read(app, "AXWindows") as? [AXUIElement])?.first }
     func start() throws {
-        process.executableURL = bundle.appendingPathComponent("Contents/MacOS/wahtsapp-lite")
+        process.executableURL = bundle.appendingPathComponent("Contents/MacOS/wahtsapp-fast")
         process.arguments = ["--demo"]
         try process.run()
         try wait("demo window") {
@@ -158,9 +158,9 @@ final class Fixture {
 
 do {
     guard AXIsProcessTrusted() else { throw Failure("The test runner needs Accessibility access.") }
-    guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.schneidermayer.wahtsapp-lite").isEmpty
+    guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.schneidermayer.wahtsapp-fast").isEmpty
     else {
-        throw Failure("Quit wahtsapp-lite before UI testing to isolate the demo.")
+        throw Failure("Quit wahtsapp-fast before UI testing to isolate the demo.")
     }
     guard CommandLine.arguments.count > 1 else { throw Failure("Choose ui or e2e.") }
     let cases = CommandLine.arguments[1] == "ui" ? ["navigation", "lifecycle", "group", "multiline", "statusLines"] : ["chat"]

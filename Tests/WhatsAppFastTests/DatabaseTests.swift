@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-@testable import WhatsAppLite
+@testable import WhatsAppFast
 
 final class DatabaseTests: XCTestCase {
     private let group = "42@g.us"

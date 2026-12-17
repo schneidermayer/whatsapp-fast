@@ -1,4 +1,4 @@
-APP := .build/wahtsapp-lite.app
+APP := .build/wahtsapp-fast.app
 .PHONY: app test install demo bridge
 
 test:
@@ -22,7 +22,7 @@ bridge:
 app: bridge .build/AppIcon.icns
 	swift build -c release
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp .build/release/wahtsapp-lite .build/wa-bridge $(APP)/Contents/MacOS/
+	cp .build/release/wahtsapp-fast .build/wa-bridge $(APP)/Contents/MacOS/
 	cp macos/Info.plist $(APP)/Contents/
 	plutil -replace CFBundleShortVersionString -string "$$(scripts/version.sh)" $(APP)/Contents/Info.plist
 	plutil -replace CFBundleVersion -string "$$(git rev-list --count HEAD 2>/dev/null || echo 0)" $(APP)/Contents/Info.plist
@@ -32,7 +32,7 @@ app: bridge .build/AppIcon.icns
 	codesign --verify --deep --strict $(APP)
 
 demo:
-	swift run wahtsapp-lite --demo
+	swift run wahtsapp-fast --demo
 
 install: app
 	./scripts/install.sh
@@ -47,5 +47,5 @@ e2e-test: app
 .PHONY: benchmark
 benchmark:
 	mkdir -p .build
-	swiftc -O Sources/WhatsAppLite/Protocol.swift Sources/WhatsAppLite/Database.swift scripts/Benchmark.swift -o .build/benchmark
+	swiftc -O Sources/WhatsAppFast/Protocol.swift Sources/WhatsAppFast/Database.swift scripts/Benchmark.swift -o .build/benchmark
 	.build/benchmark

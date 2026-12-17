@@ -1,4 +1,4 @@
-module github.com/schneidermayer/wahtsapp-lite/bridge
+module github.com/schneidermayer/wahtsapp-fast/bridge
 
 go 1.26.0
 
