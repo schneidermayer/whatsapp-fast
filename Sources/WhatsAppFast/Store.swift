@@ -742,12 +742,24 @@ final class Store: ObservableObject {
         send(Request(type: "mute", chat: id, active: until != 0, time: until))
     }
 
-    private static let officialDatabase = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-        "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite")
+    private func officialDatabase() -> URL? {
+        guard !demo, !user.isEmpty else { return nil }
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+            "Library/Group Containers/group.net.whatsapp.WhatsApp.shared", isDirectory: true)
+
+        // macOS may require explicit access to the app group, including SQLite's WAL and the media directory.
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.directoryURL = folder
+        picker.prompt = "Choose"
+        picker.message = "Choose group.net.whatsapp.WhatsApp.shared to read matching data from WhatsApp for Mac."
+        guard picker.runModal() == .OK, let chosen = picker.url else { return nil }
+        return chosen.appendingPathComponent("ChatStorage.sqlite")
+    }
 
     func importPreviews() {
-        guard !demo, !user.isEmpty else { return }
-        let file = Self.officialDatabase
+        guard let file = officialDatabase() else { return }
         previewImport = "Checking matching photos and videos…"
         storage { db in
             do {
@@ -763,8 +775,7 @@ final class Store: ObservableObject {
     }
 
     func importArchivedChats() {
-        guard !demo, !user.isEmpty else { return }
-        let file = Self.officialDatabase
+        guard let file = officialDatabase() else { return }
         archiveImport = "Checking matching chats…"
         storage { db in
             do {

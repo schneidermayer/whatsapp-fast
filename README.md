@@ -32,7 +32,7 @@ Close the window with **⌘W** to keep receiving messages. Click the Dock icon t
 
 The app keeps device keys, cached messages and downloaded media in `~/Library/Application Support/whatsapp-fast/` without a separate database passphrase. Use **Settings → Log out** to unlink and clear the local cache. Original files you attached stay where you saved them.
 
-Archive, pin, mute, read and star changes sync through WhatsApp. If you linked before these features were available, **Settings** can import matching archive flags and small photo and video previews from WhatsApp for Mac. Each import checks for matching outgoing messages across multiple chats and reads the official database in read-only mode. Imports only affect this Mac. Automatic downloads of photos and stickers up to 512 KiB are optional.
+Archive, pin, mute, read and star changes sync through WhatsApp. If you linked before these features were available, **Settings** can import matching archive flags and small photo and video previews from WhatsApp for Mac. In the folder chooser, select `group.net.whatsapp.WhatsApp.shared` under `~/Library/Group Containers`. Each import checks for matching outgoing messages across multiple chats and reads the official database in read-only mode. Imports only affect this Mac. Automatic downloads of photos and stickers up to 512 KiB are optional.
 
 Unsent text is saved locally per chat. Attachments and reply selections are temporary. History and poll results depend on what the linked device receives. View-once media, special polls and votes without a local poll key require the phone. Channels and subscriptions are outside this build.
 
