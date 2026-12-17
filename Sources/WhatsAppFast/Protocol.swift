@@ -32,7 +32,8 @@ struct Poll: Codable, Equatable {
 
     mutating func record(_ vote: Ballot, from voter: String) {
         guard vote.timestamp >= (votes?[voter]?.timestamp ?? 0),
-            limit == 0 || vote.choices.count <= limit else { return }
+            limit == 0 || vote.choices.count <= limit
+        else { return }
         if votes == nil { votes = [:] }
         votes?[voter] = vote
     }

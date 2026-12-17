@@ -69,10 +69,16 @@ struct Conversation: View {
             }
         }
         .background(.bar)
-        .onChange(of: store.find) { if !store.find { store.chatQuery = "" } }
+        .onChange(of: store.find) {
+            if !store.find && !store.chatQuery.isEmpty {
+                store.chatQuery = ""
+                store.searchThread()
+            }
+        }
         .task(id: store.chatQuery) {
+            guard store.find else { return }
             if !store.chatQuery.isEmpty { try? await Task.sleep(for: .milliseconds(160)) }
-            if !Task.isCancelled { store.loadThread() }
+            if !Task.isCancelled { store.searchThread() }
         }
     }
 
@@ -112,7 +118,12 @@ struct Conversation: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .overlay(alignment: .bottomTrailing) {
-                    if !atBottom && !store.thread.isEmpty {
+                    if store.hasNewerMessages {
+                        Button("Latest messages") {
+                            firstVisible = true
+                            store.open(chat)
+                        }.padding()
+                    } else if !atBottom && !store.thread.isEmpty {
                         Button {
                             reader.scrollTo("end", anchor: .bottom)
                         } label: {
@@ -286,9 +297,9 @@ struct Bubble: View {
                         Color.jade.frame(width: 3)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 4))
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityIdentifier("quote." + quote)
             }
-            if let card = m.card, m.text.contains(card.url?.absoluteString ?? "") || m.kind != "text" {
+            if let card = m.card {
                 if let url = card.url, ["http", "https"].contains(url.scheme) {
                     Link(destination: url) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -320,7 +331,7 @@ struct Bubble: View {
     }
 
     private var displayText: AttributedString {
-        var text = AttributedString(m.text)
+        var text = MessageFormatting.render(m.text)
         for id in m.mentions ?? [] {
             let number = id.prefix(while: { $0 != "@" })
             if let range = text.range(of: "@" + number) {

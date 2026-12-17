@@ -60,11 +60,11 @@ final class DatabaseTests: XCTestCase {
         let page = try db.list(chat: group, limit: 80)
         XCTAssertEqual(page, Array(history.suffix(80).reversed()))
         let target = history[16]
-        let depth = try db.depth(target)
-        XCTAssertEqual(depth, 195)
-        let expanded = try db.list(chat: group, limit: depth)
-        XCTAssertTrue(expanded.contains(target))
-        XCTAssertEqual(Array(expanded.prefix(page.count)), page)
+        let offset = try db.pageOffset(chat: group, around: target.id)
+        XCTAssertEqual(offset, 154)
+        let expanded = try db.list(chat: group, limit: 80, offset: offset)
+        XCTAssertEqual(expanded[39], target)
+        XCTAssertEqual(try db.pageOffset(chat: group, around: history[150].id), 0)
         XCTAssertEqual(try db.summaries([group]).first?.message, history.last)
     }
 

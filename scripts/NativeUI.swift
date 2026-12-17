@@ -148,10 +148,15 @@ final class Fixture {
         try enter("Quoted reply")
         try press(element("send"))
         try text("Quoted reply")
-        try messageMenu("Forward…")
+        try press(element("quote.keys"))
+        try messageMenu("Select messages…")
+        try press(element("select.studio"))
+        try press(element("selection.forward"))
+        try text("2 messages")
         try press(element("recipient.41790000001@s.whatsapp.net"))
         try press(element("forward.confirm"))
         try text("Forwarded")
+        try text("Studio’s booked for Thursday 🎛️")
         try text("Can you bring the little synth too?")
     }
     func poll() throws {
@@ -257,7 +262,10 @@ do {
         throw Failure("Quit whatsapp-fast before UI testing to isolate the demo.")
     }
     guard CommandLine.arguments.count > 1 else { throw Failure("Choose ui or e2e.") }
-    let cases = CommandLine.arguments[1] == "ui" ? ["navigation", "lifecycle", "group", "multiline", "statusLines", "archive", "media", "sharing", "poll"] : ["chat"]
+    let cases =
+        CommandLine.arguments[1] == "ui"
+        ? ["navigation", "lifecycle", "group", "multiline", "statusLines", "archive", "media", "sharing", "poll"]
+        : ["chat"]
     let tests = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2)) : cases
     for name in tests {
         guard cases.contains(name) else { throw Failure("Unknown case: \(name)") }

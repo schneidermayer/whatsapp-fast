@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import SQLite3
 import XCTest
 
 @testable import WhatsAppFast
@@ -35,15 +36,17 @@ final class MediaTests: XCTestCase {
         }
     }
 
-    func testEmbeddedPreviewBoundedAndRemovedWithMessage() async throws {
+    private func png(width: Int = 256) throws -> Data {
         let bitmap = try XCTUnwrap(
             NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 128,
+                bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 128,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                 bytesPerRow: 0, bitsPerPixel: 0))
-        var m = Message(
-            chat: "chat", sender: "sender", kind: "image",
-            thumbnail: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])))
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    func testEmbeddedPreviewBoundedAndRemovedWithMessage() async throws {
+        var m = Message(chat: "chat", sender: "sender", kind: "image", thumbnail: try png())
         let db = try Database()
         try db.ingest([m], unread: false)
         let stored = try XCTUnwrap(db.message(m.chat, m.id))
@@ -55,6 +58,69 @@ final class MediaTests: XCTestCase {
         XCTAssertNil(expired)
         try db.ingest([Message(chat: m.chat, sender: m.sender, kind: "delete", target: m.id)], unread: false)
         XCTAssertNil(try db.message(m.chat, m.id)?.thumbnail)
+    }
+
+    func testImportOnlyVerifiedLocalThumbnails() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let media = root.appendingPathComponent("Message/Media")
+        try files.createDirectory(at: media, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let file = root.appendingPathComponent("ChatStorage.sqlite")
+        let thumb = try png()
+        try thumb.write(to: media.appendingPathComponent("valid"))
+        try thumb.write(to: root.appendingPathComponent("outside"))
+        try files.createSymbolicLink(
+            at: media.appendingPathComponent("link"),
+            withDestinationURL: root.appendingPathComponent("outside"))
+        try (thumb + Data(count: 24576)).write(to: media.appendingPathComponent("large"))
+        try png(width: 1025).write(to: media.appendingPathComponent("wide"))
+        try Data("invalid".utf8).write(to: media.appendingPathComponent("invalid"))
+
+        var setup = """
+            CREATE TABLE ZWACHATSESSION(Z_PK INTEGER PRIMARY KEY, ZARCHIVED INTEGER);
+            CREATE TABLE ZWAMESSAGE(ZCHATSESSION INTEGER, ZISFROMME INTEGER, ZSTANZAID TEXT,
+                ZMEDIAITEM INTEGER, ZMESSAGETYPE INTEGER);
+            CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY, ZXMPPTHUMBPATH TEXT);
+            INSERT INTO ZWACHATSESSION VALUES (1,1),(2,0);
+            INSERT INTO ZWAMESSAGE VALUES (1,1,'AAAAAAAAAAAAAAAA',NULL,0),(2,1,'BBBBBBBBBBBBBBBB',NULL,0);
+            """
+        let cases = [
+            "image", "video", "expires", "unsupported", "missingRef", "wrongDirection", "wrongType",
+            "existing", "link", "../../outside", "large", "wide", "invalid",
+        ]
+        var items = [Message]()
+        for (i, label) in cases.enumerated() {
+            let path = i < 8 ? "valid" : label
+            let id = String(format: "%016d", i)
+            let kind = ["video", "unsupported"].contains(label) ? label : "image"
+            items.append(
+                Message(
+                    id: id, chat: "first", sender: "them", kind: kind, ref: label == "missingRef" ? nil : "ref",
+                    thumbnail: label == "existing" ? Data([1]) : nil, expires: label == "expires" ? now + 600 : nil))
+            setup += "INSERT INTO ZWAMEDIAITEM VALUES (\(i),'Media/\(path)');"
+            let type = label == "video" || label == "wrongType" ? 2 : 1
+            setup += "INSERT INTO ZWAMESSAGE VALUES (1,\(label == "wrongDirection" ? 1 : 0),'\(id)',\(i),\(type));"
+        }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(file.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        let snapshot = try Data(contentsOf: file)
+        let cache = try Database(root: root)
+        try cache.ingest(
+            items + [Message(id: "AAAAAAAAAAAAAAAA", chat: "first", sender: "me", mine: true)], unread: false)
+        XCTAssertThrowsError(try cache.importPreviews(from: file))
+        try cache.ingest([Message(id: "BBBBBBBBBBBBBBBB", chat: "second", sender: "me", mine: true)], unread: false)
+        let result = try cache.importPreviews(from: file)
+        XCTAssertEqual(result.count, 2)
+        XCTAssertEqual(result.chats, ["first"])
+        for (i, item) in items.enumerated() {
+            XCTAssertEqual(try cache.message(item.chat, item.id)?.thumbnail, i < 2 ? thumb : item.thumbnail, cases[i])
+        }
+        XCTAssertEqual(try cache.importPreviews(from: file).count, 0)
+        XCTAssertEqual(try cache.archivedChats(from: file), ["first"])
+        XCTAssertEqual(try Data(contentsOf: file), snapshot)
     }
 
     func testVoiceNotesAndPreviewEligibility() {

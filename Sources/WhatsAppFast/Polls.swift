@@ -44,9 +44,13 @@ struct NewPollView: View {
             Text(store.name(chat)).lineLimit(1).foregroundStyle(.secondary)
             TextField("Ask a question", text: $question).accessibilityIdentifier("poll.question")
             Divider()
-            ForEach(fields.indices, id: \.self) { i in
-                TextField("Option \(i + 1)", text: $fields[i]).accessibilityIdentifier("poll.option.\(i)")
-            }
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(fields.indices, id: \.self) { i in
+                        TextField("Option \(i + 1)", text: $fields[i]).accessibilityIdentifier("poll.option.\(i)")
+                    }
+                }.padding(3)
+            }.frame(height: CGFloat(min(fields.count, 7)) * 36)
             if fields.count < 12 { Button("Add option") { fields.append("") } }
             if Set(options).count != options.count {
                 Text("Choose different names for each option.").foregroundStyle(.orange)
@@ -66,20 +70,20 @@ struct PollView: View {
 
     var body: some View {
         let votes = poll.votes ?? [:]
-        let voters = votes.values.filter { !$0.choices.isEmpty }.count
+        let voters = votes.values.lazy.filter { !$0.choices.isEmpty }.count
         let pending = store.pending.values.contains { $0.type == "vote" && $0.message?.key == message.key }
         VStack(alignment: .leading, spacing: 9) {
             Text(message.text).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             Label(
                 poll.limit == 1 ? "Select one" : poll.limit == 0 ? "Select one or more" : "Select up to \(poll.limit)",
-                systemImage: poll.limit == 1 ? "checkmark.circle" : "checkmark.circle.badge.checkmark"
+                systemImage: poll.limit == 1 ? "checkmark.circle" : "checklist"
             )
             .font(.caption).foregroundStyle(.secondary)
             ForEach(poll.options.indices, id: \.self) { i in
                 let option = poll.options[i]
                 let hash = Poll.hash(option)
                 let chosen = votes["me"]?.choices.contains(hash) == true
-                let count = votes.values.filter { $0.choices.contains(hash) }.count
+                let count = votes.values.lazy.filter { $0.choices.contains(hash) }.count
                 Button {
                     var original = message
                     original.poll?.votes = nil

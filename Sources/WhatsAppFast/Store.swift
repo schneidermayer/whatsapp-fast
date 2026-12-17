@@ -10,6 +10,8 @@ enum SectionID: String, CaseIterable {
     case archived = "Archived"
     case starred = "Starred"
 
+    var showsConversation: Bool { self != .calls && self != .updates }
+
     var icon: String {
         switch self {
         case .chats: "bubble.left.and.bubble.right"
@@ -57,7 +59,7 @@ struct Preferences: Codable, Equatable {
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var section = SectionID.chats
+    @Published var section = SectionID.chats { didSet { searchLimit = 200 } }
     @Published var panel: Panel?
     @Published var error: String?
     @Published var state = "connecting"
@@ -70,8 +72,8 @@ final class Store: ObservableObject {
     @Published var selected: String?
     @Published var thread = [Message]()
     @Published var results = [Message]()
-    @Published var mediaFilter = MediaFilter.all
-    @Published var mediaChat: String?
+    @Published var mediaFilter = MediaFilter.all { didSet { searchLimit = 200 } }
+    @Published var mediaChat: String? { didSet { searchLimit = 200 } }
     @Published var typing = [String: String]()
     @Published var timers = [String: Int]()
     @Published var pending = [String: Request]()
@@ -83,12 +85,14 @@ final class Store: ObservableObject {
     @Published var edit: Message?
     @Published var jump: String?
     @Published var find = false
-    @Published var query = ""
+    @Published var query = "" { didSet { searchLimit = 200 } }
     @Published var chatQuery = ""
     @Published var avatarURLs = [String: URL]()
     private(set) var drafts = [String: String]()
     private var draftsChanged = false
     var limit = 80
+    private var historyTarget: String?
+    @Published private(set) var hasNewerMessages = false
     let demo: Bool
     private var db: Database?
     private let queue = DispatchQueue(label: "wa.storage", qos: .userInitiated)
@@ -116,10 +120,12 @@ final class Store: ObservableObject {
         in appSupport: URL? = nil,
         fileManager: FileManager = .default
     ) throws -> URL {
-        let base = try appSupport ?? fileManager.url(
-            for: .applicationSupportDirectory, in: .userDomainMask,
-            appropriateFor: nil, create: true
-        )
+        let base =
+            try appSupport
+            ?? fileManager.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true
+            )
         let folder = base.appendingPathComponent("whatsapp-fast")
         if !fileManager.fileExists(atPath: folder.path) {
             for oldName in ["wahtsapp-fast", "wahtsapp-lite"] {
@@ -279,7 +285,7 @@ final class Store: ObservableObject {
     }
 
     func sectionChanged() {
-        if [.chats, .communities, .archived, .media, .starred].contains(section), let selected {
+        if section.showsConversation, let selected {
             read(selected)
         } else {
             stopTyping()
@@ -287,8 +293,10 @@ final class Store: ObservableObject {
     }
 
     func preferencesChanged(from old: Preferences) {
-        guard old.presence != prefs.presence || old.receipts != prefs.receipts ||
-            old.notifications != prefs.notifications || old.downloadPreviews != prefs.downloadPreviews else { return }
+        guard
+            old.presence != prefs.presence || old.receipts != prefs.receipts || old.notifications != prefs.notifications
+                || old.downloadPreviews != prefs.downloadPreviews
+        else { return }
         save("prefs", prefs)
         guard old.presence != prefs.presence else { return }
         if !prefs.presence { stopTyping() }
@@ -299,7 +307,7 @@ final class Store: ObservableObject {
         active = value
         if !value { stopTyping() }
         if online { bridge?.send(Request(type: "presence", active: value && prefs.presence)) }
-        if value, let selected, section == .chats || section == .communities || section == .archived { read(selected) }
+        if value, let selected, section.showsConversation { read(selected) }
     }
 
     func name(_ jid: String) -> String {
@@ -317,7 +325,9 @@ final class Store: ObservableObject {
 
     func open(_ jid: String, at target: Message? = nil) {
         panel = nil
-        if section != .communities || contacts[jid]?.community == nil { section = prefs.archived.contains(jid) ? .archived : .chats }
+        if section != .communities || contacts[jid]?.community == nil {
+            section = prefs.archived.contains(jid) ? .archived : .chats
+        }
         stopTyping()
         if selected != jid {
             flushDrafts()
@@ -329,19 +339,22 @@ final class Store: ObservableObject {
         find = false
         chatQuery = ""
         query = ""
+        if !results.isEmpty { results = [] }
         limit = 80
+        historyTarget = target?.id
         jump = target?.id
         if jid.hasSuffix("@g.us"), online, contacts[jid]?.members == nil {
             bridge?.send(Request(type: "members", chat: jid))
         }
         read(jid)
-        loadThread(target: target)
+        loadThread()
     }
 
     func locate(_ chat: String, id: String) {
         storage { db in
             let target = try db.message(chat, id)
             return { s in
+                guard s.selected == chat else { return }
                 if let target {
                     s.open(chat, at: target)
                 } else {
@@ -351,19 +364,32 @@ final class Store: ObservableObject {
         }
     }
 
-    func loadThread(target: Message? = nil) {
+    func loadThread() {
         guard let selected else { return }
         let search = chatQuery
         let count = limit
+        let target = historyTarget
         storage { db in
-            let needed = try target.map { try db.depth($0) } ?? 0
-            let rows = try db.list(chat: selected, search: search, limit: max(count, needed))
+            let offset = try target.map { try db.pageOffset(chat: selected, around: $0) } ?? 0
+            let rows = try db.list(chat: selected, search: search, limit: count, offset: offset)
             return { s in
-                guard s.selected == selected, s.chatQuery == search else { return }
-                s.limit = max(s.limit, needed)
+                guard s.selected == selected, s.chatQuery == search, s.historyTarget == target else { return }
+                if offset == 0 { s.historyTarget = nil }
+                if s.hasNewerMessages != (offset > 0) { s.hasNewerMessages = offset > 0 }
                 s.thread = rows.reversed()
+                if let id = s.jump, !rows.contains(where: { $0.id == id }) {
+                    s.jump = nil
+                    s.error = "The original message is not available on this device."
+                }
             }
         }
+    }
+
+    func searchThread() {
+        historyTarget = nil
+        jump = nil
+        limit = 80
+        loadThread()
     }
 
     func browseMedia(in chat: String? = nil) {
@@ -375,7 +401,11 @@ final class Store: ObservableObject {
         search()
     }
 
-    func search() {
+    private(set) var searchLimit = 200
+
+    func search(more: Bool = false) {
+        if more { searchLimit += 200 }
+        let count = searchLimit
         let tab = section
         let term = query
         let scope = tab == .media ? mediaChat : nil
@@ -385,11 +415,13 @@ final class Store: ObservableObject {
             return
         }
         storage { db in
-            let rows = try db.list(chat: scope, search: term, starred: tab == .starred,
-                                   media: tab == .media, filter: filter, limit: 200)
+            let rows = try db.list(
+                chat: scope, search: term, starred: tab == .starred,
+                media: tab == .media, filter: filter, limit: count)
             return { s in
-                guard s.query == term, s.section == tab,
-                    tab != .media || (s.mediaChat == scope && s.mediaFilter == filter) else { return }
+                guard s.query == term, s.section == tab, s.searchLimit == count,
+                    tab != .media || (s.mediaChat == scope && s.mediaFilter == filter)
+                else { return }
                 s.results = rows
             }
         }
@@ -508,12 +540,12 @@ final class Store: ObservableObject {
                     }
                     if !moved.isEmpty { s.applySettings(moved) }
                 }
-                if let id = s.selected, changed.contains(id), [.chats, .communities, .archived].contains(s.section) {
+                if let id = s.selected, changed.contains(id), s.section.showsConversation {
                     s.read(id)
                 }
                 for m in added where !m.mine && m.chat != statusID {
                     s.typing[m.chat] = nil
-                    if !s.active || m.chat != s.selected || ![.chats, .communities, .archived].contains(s.section) {
+                    if !s.active || m.chat != s.selected || !s.section.showsConversation {
                         s.notify(m.chat, body: "New message")
                     }
                 }
@@ -523,7 +555,8 @@ final class Store: ObservableObject {
 
     private func notify(_ chat: String, body: String) {
         guard prefs.notifications, !demo, !prefs.muted.contains(chat), !prefs.archived.contains(chat),
-            Bundle.main.bundleIdentifier != nil else {
+            Bundle.main.bundleIdentifier != nil
+        else {
             return
         }
         let content = UNMutableNotificationContent()
@@ -576,6 +609,10 @@ final class Store: ObservableObject {
                 avatarURLs = [:]
                 typing = [:]
                 timers = [:]
+                hasNewerMessages = false
+                historyTarget = nil
+                jump = nil
+                find = false
                 query = ""
                 chatQuery = ""
                 quote = nil
@@ -625,13 +662,9 @@ final class Store: ObservableObject {
             }
         case "star":
             guard let id = e.id, let starred = e.active else { return }
-            storage { db in
-                guard var current = try db.message(chat, id), current.kind != "delete",
-                    (current.starred == true) != starred else { return { _ in } }
-                current.starred = starred
-                try db.update(current)
-                return { $0.refresh([chat]) }
-            }
+            ingest(
+                [Message(chat: chat, sender: user, mine: true, kind: "star", target: id, starred: starred)],
+                history: true)
         case "avatar":
             if let path = e.path, !path.isEmpty {
                 avatarURLs[chat] = URL(fileURLWithPath: path)
@@ -780,7 +813,8 @@ final class Store: ObservableObject {
         guard updated != prefs else { return }
         if let id = selected, section == .chats || section == .archived,
             updated.archived.contains(id) != prefs.archived.contains(id)
-                || (updated.markedUnread?.contains(id) == true && prefs.markedUnread?.contains(id) != true) {
+                || (updated.markedUnread?.contains(id) == true && prefs.markedUnread?.contains(id) != true)
+        {
             stopTyping()
             flushDrafts()
             selected = nil
@@ -827,6 +861,9 @@ final class Store: ObservableObject {
     }
 
     func send(_ r: Request) {
+        if r.type == "send" || r.type == "poll", let chat = selected, r.chat == chat, hasNewerMessages || find {
+            open(chat)
+        }
         if r.type != "download" { stopTyping() }
         if demo {
             simulate(r)

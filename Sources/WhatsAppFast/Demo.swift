@@ -14,8 +14,10 @@ extension Store {
         let jonas = people[1].id
         let band = Contact(id: group, name: "Thursday Sessions", group: true, members: [mia, jonas, me], admins: [me])
         let community = Contact(id: "12002@g.us", name: "Outdoor club", group: true, community: "12002@g.us")
-        let friends = Contact(id: "12001@g.us", name: "Weekend hikes", group: true, members: people.map(\.id), community: community.id)
-        try db.save("contacts", Dictionary(uniqueKeysWithValues: (people + [band, friends, community]).map { ($0.id, $0) }))
+        let friends = Contact(
+            id: "12001@g.us", name: "Weekend hikes", group: true, members: people.map(\.id), community: community.id)
+        try db.save(
+            "contacts", Dictionary(uniqueKeysWithValues: (people + [band, friends, community]).map { ($0.id, $0) }))
         try db.save("self", me)
         try db.save(
             "calls",
@@ -24,7 +26,7 @@ extension Store {
                 CallRecord(id: "2", sender: jonas, chat: jonas, video: false, time: now - 90200, state: "missed"),
             ])
         var items = [
-            Message(chat: group, sender: mia, time: now - 3800, text: "Studio’s booked for Thursday 🎛️"),
+            Message(id: "studio", chat: group, sender: mia, time: now - 3800, text: "Studio’s booked for Thursday 🎛️"),
             Message(
                 chat: group, sender: me, mine: true, time: now - 3600, text: "Nice! Same room as last time?",
                 receipt: "read"),
@@ -51,10 +53,13 @@ extension Store {
         for (i, p) in people.enumerated() {
             items.append(Message(chat: p.id, sender: p.id, time: now - 240 - (i * i * 2000), text: snippets[i]))
         }
-        let audio = Message(id: "voice", chat: jonas, sender: jonas, time: now - 2300, kind: "voice",
+        let audio = Message(
+            id: "voice", chat: jonas, sender: jonas, time: now - 2300, kind: "voice",
             waveform: Data((0..<64).map { UInt8(8 + ($0 * 37) % 79) }), seconds: 12)
-        let link = Message(id: "link", chat: mia, sender: mia, time: now - 400, text: "https://example.org/studio",
-            card: MessageCard(title: "Studio sessions", detail: "example.org", url: URL(string: "https://example.org/studio")))
+        let link = Message(
+            id: "link", chat: mia, sender: mia, time: now - 400, text: "https://example.org/studio",
+            card: MessageCard(
+                title: "Studio sessions", detail: "example.org", url: URL(string: "https://example.org/studio")))
         try db.ingest([audio, link], unread: false)
         try db.ingest(Array(items.prefix(10)), unread: false)
         try db.ingest(Array(items.dropFirst(10).prefix(2)), unread: true)
@@ -121,7 +126,8 @@ extension Store {
         case "vote":
             m.kind = "vote"
             m.target = r.message?.id
-            m.vote = Ballot(choices: (r.options ?? []).map(Poll.hash), timestamp: Int(Date().timeIntervalSince1970 * 1000))
+            m.vote = Ballot(
+                choices: (r.options ?? []).map(Poll.hash), timestamp: Int(Date().timeIntervalSince1970 * 1000))
         case "send":
             m.seconds = r.seconds
             m.waveform = r.waveform

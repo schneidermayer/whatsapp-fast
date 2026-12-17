@@ -93,6 +93,10 @@ func TestSettingsHistoryAndLiveEvents(t *testing.T) {
 		t.Fatal("missing history metadata")
 	}
 	jid, _ := parseJID(peerJID)
+	s.handleEvent(&events.UnarchiveChatsSetting{Action: &waSyncAction.UnarchiveChatsSetting{UnarchiveChats: new(true)}})
+	if got["type"] != "autoUnarchive" || got["active"] != true {
+		t.Fatal("auto-unarchive preference lost")
+	}
 	s.handleEvent(&events.Archive{JID: jid, Action: &waSyncAction.ArchiveChatAction{Archived: new(false)}})
 	if *setting.Archived || setting.Pinned != nil || setting.MutedUntil != nil {
 		t.Fatal("unarchive should leave other settings intact")

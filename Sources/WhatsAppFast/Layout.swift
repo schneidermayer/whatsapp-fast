@@ -188,7 +188,9 @@ struct Sidebar: View {
                     Spacer()
                     if item == .chats && store.unread > 0 { Text("\(store.unread)") }
                     if item == .archived {
-                        let count = store.chats.lazy.filter { store.prefs.archived.contains($0.id) && store.hasUnread($0.id) }.count
+                        let count = store.chats.lazy.filter {
+                            store.prefs.archived.contains($0.id) && store.hasUnread($0.id)
+                        }.count
                         if count > 0 { Text("\(count)") }
                     }
                 }
@@ -283,6 +285,9 @@ struct ChatList: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).padding()
                         }
                         ForEach(store.results, id: \.key) { m in rowView(m, count: 0, match: true) }
+                        if store.results.count == store.searchLimit {
+                            Button("Show more") { store.search(more: true) }.padding()
+                        }
                     } else if chats.isEmpty && store.section != .communities {
                         Text(store.query.isEmpty && store.section == .archived ? "No archived chats" : "No results")
                             .foregroundStyle(.secondary).padding()

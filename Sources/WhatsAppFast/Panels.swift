@@ -42,8 +42,10 @@ struct PreferencesView: View {
                 Section("On this Mac") {
                     Toggle("Share online and typing activity", isOn: $store.prefs.presence)
                     Toggle("Send read receipts", isOn: $store.prefs.receipts)
-                    Toggle("Automatically download small photos and stickers", isOn: Binding(
-                        get: { store.prefs.downloadPreviews == true }, set: { store.prefs.downloadPreviews = $0 }))
+                    Toggle(
+                        "Automatically download small photos and stickers",
+                        isOn: Binding(
+                            get: { store.prefs.downloadPreviews == true }, set: { store.prefs.downloadPreviews = $0 }))
                     Toggle("Notify me about messages and calls", isOn: $store.prefs.notifications)
                         .disabled(store.demo || Bundle.main.bundleIdentifier == nil)
                         .onChange(of: store.prefs.notifications) {
@@ -90,7 +92,10 @@ struct PreferencesView: View {
 }
 
 enum MessageTimer: Int, CaseIterable {
-    case off = 0, day = 86400, week = 604800, ninetyDays = 7776000
+    case off = 0
+    case day = 86400
+    case week = 604800
+    case ninetyDays = 7_776_000
 
     var title: String {
         switch self {
@@ -146,10 +151,13 @@ struct InfoView: View {
             Button("Media, links and files") { store.browseMedia(in: chat) }
                 .accessibilityIdentifier("chat.media")
             if chat != store.user && store.contacts[chat]?.members != [] {
-                Picker("Disappearing messages", selection: Binding(
-                    get: { store.timers[chat] ?? 0 },
-                    set: { action = Request(type: "timer", chat: chat, timer: $0) }
-                )) {
+                Picker(
+                    "Disappearing messages",
+                    selection: Binding(
+                        get: { store.timers[chat] ?? 0 },
+                        set: { action = Request(type: "timer", chat: chat, timer: $0) }
+                    )
+                ) {
                     ForEach(MessageTimer.allCases, id: \.self) { timer in
                         Text(timer.title).tag(timer.rawValue)
                     }
@@ -236,7 +244,6 @@ struct RecipientView: View {
         if case .group = panel { _group = State(initialValue: true) }
     }
 
-
     private var forwarding: [Message]? {
         if case .forward(let m) = panel { return m }
         return nil
@@ -300,7 +307,9 @@ struct RecipientView: View {
                     if let m = messages.first, messages.count == 1 {
                         if m.media { Thumbnail(message: m, size: 36) }
                         Text(m.preview).lineLimit(2)
-                    } else { Text("\(messages.count) messages") }
+                    } else {
+                        Text("\(messages.count) messages")
+                    }
                     Spacer()
                     Text("\(members.count) / \(Forwarding.limit(messages))").foregroundStyle(.secondary)
                 }
@@ -308,7 +317,9 @@ struct RecipientView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
                             ForEach(members.sorted(), id: \.self) { id in
-                                Button { members.remove(id) } label: {
+                                Button {
+                                    members.remove(id)
+                                } label: {
                                     Label(store.name(id), systemImage: "xmark.circle.fill")
                                 }
                             }

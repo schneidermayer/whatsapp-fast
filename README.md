@@ -18,10 +18,13 @@ Close the window with **⌘W** to keep receiving messages. Click the Dock icon t
 
 ## Daily use
 
-- **Chats** · Press ⌘N for a contact, an international phone number or a new group. Press ⌘F to search the current chat. Return sends and Shift+Return adds a line.
-- **Messages** · Double-click to quote, hover to react or right-click to forward, copy or star. You can edit your own text messages and request deletion for everyone.
-- **Groups** · Type @ and select a member to mention them. Click the header to view members or leave. Admins can rename the group, add and remove members and manage admin roles.
-- **Media** · Drag a file into the composer, use ⌘U or record an audio attachment with the microphone. Click a received file to download it, then click again for Quick Look. Right-click a downloaded file to save a copy.
+- **Chats** · Press ⌘N for a new chat or ⇧⌘N for a group. Use ⌘F to search chats and ⌥⌘F to search the current conversation. The … menu filters unread or group chats. Communities lists linked groups.
+- **Organize** · Right-click a chat to pin, mute, archive or mark it read or unread. ⇧⌘E archives or unarchives the open chat. Archived chats are under More.
+- **Messages** · Return sends and Shift+Return adds a line. Double-click to quote, hover to reply, react or forward, and click a quote to jump to the original. Right-click for stars, copying, editing or deletion. Choose **Select messages** to forward up to ten messages to up to five chats. Previously forwarded messages have tighter limits.
+- **Disappearing messages** · Open Chat Info with ⇧⌘I. Choose 24 hours, 7 days, 90 days or Off and confirm. The setting affects new messages for everyone in the conversation.
+- **Groups and polls** · Type @ to mention members. Open Chat Info to see members, leave or manage the group as an admin. Choose **… → New poll** for a text poll. Click an option to vote or withdraw it.
+- **Media** · Drag a file into the composer or press ⌘U. Open an attachment to download and preview it, then right-click to save a copy. Browse photos, videos, files, audio and links in Media or restrict results to one chat from Chat Info.
+- **Voice messages** · Click the microphone, stop, review and send. Click a voice message to play it, drag to seek and click the speed to cycle through 1×, 1.5× and 2×.
 - **Updates** · View 24-hour statuses, reply privately, or post text, photos and videos. Check your status privacy on your phone before posting. The helper uses your WhatsApp audience and can fall back to all named contacts when WhatsApp returns no list.
 - **Calls** · Review recent calls, open call links and decline incoming direct calls. Voice, video, answering and screen sharing require the official WhatsApp app. whatsapp-fast opens a direct chat when the phone number is available. For groups and hidden numbers, select the chat in WhatsApp, then start the call. Use the video call controls to share your screen.
 
@@ -29,9 +32,11 @@ Close the window with **⌘W** to keep receiving messages. Click the Dock icon t
 
 The app keeps device keys, cached messages and downloaded media in `~/Library/Application Support/whatsapp-fast/` without a separate database passphrase. Use **Settings → Log out** to unlink and clear the local cache. Original files you attached stay where you saved them.
 
-Stars, pins, mute and archive settings are local. Unsent text is saved locally per chat across restarts. Attachments and reply selections are temporary. View-once media stays on the phone. History depends on what the linked device receives. Poll voting, Channels and subscriptions are outside this build.
+Archive, pin, mute, read and star changes sync through WhatsApp. If you linked before these features were available, **Settings** can import matching archive flags and small photo and video previews from WhatsApp for Mac. Each import checks for matching outgoing messages across multiple chats and reads the official database in read-only mode. Imports only affect this Mac. Automatic downloads of photos and stickers up to 512 KiB are optional.
 
-The QR handshake and reconnect have been tested against WhatsApp. Messaging, group changes and status delivery have been tested with synthetic data. Live account delivery, calls and microphone capture still need verification.
+Unsent text is saved locally per chat. Attachments and reply selections are temporary. History and poll results depend on what the linked device receives. View-once media, special polls and votes without a local poll key require the phone. Channels and subscriptions are outside this build.
+
+The QR handshake and reconnect have been tested against WhatsApp. Messaging, synchronization, polls, media and group changes use synthetic tests. Live account delivery, calls and microphone capture still need verification.
 
 ## Performance
 
@@ -49,7 +54,7 @@ Measured side-by-side on an Apple M3 Max (macOS 27.2.1), full app process tree a
 
 ![whatsapp-fast vs WhatsApp idle and stress footprint, startup, and disk usage](docs/assets/performance.svg)
 
-Local SQLite benchmark (`make benchmark`, 10,000 rows inserted in 78 ms): median **0.39 ms** to load 80 messages and **2.85 ms** to search 50 hits across 100 warm runs.
+The local SQLite benchmark (`make benchmark`) inserted 10,000 rows in 68 ms. Across 100 warm runs, median latency was **0.42 ms** to load 80 messages and **2.70 ms** to search 50 hits.
 
 ## Development
 
@@ -64,6 +69,10 @@ AI-authored and AI-assisted pull requests are welcome. Read [AGENTS.md](AGENTS.m
 | `make ui-test CASE=multiline` | Shift+Return inserts a line break at the caret and Return sends |
 | `make ui-test CASE=statusLines` | Shift+Return in status posts and private replies |
 | `make ui-test CASE=group` | Group details and admin role |
+| `make ui-test CASE=archive` | Archive and restore a chat |
+| `make ui-test CASE=media` | Communities, voice message controls, disappearing message picker and chat media |
+| `make ui-test CASE=sharing` | Quote, jump to the original and forward a selection |
+| `make ui-test CASE=poll` | Create a text poll and vote |
 | `make e2e-test CASE=chat` | Switch chats with unsent drafts, send a demo message and verify the composer clears |
 | `make e2e-test CASE=pairing` | Live QR generation, reconnect and shutdown in an isolated temporary device store |
 

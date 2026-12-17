@@ -43,6 +43,25 @@ final class ChatSettingsTests: XCTestCase {
         XCTAssertTrue(store.hasUnread(chat))
         store.receive(Event(type: "markRead", chat: chat, time: now, active: true))
         XCTAssertFalse(store.hasUnread(chat))
+        store.archive(chat, true)
+        store.receive(Event(type: "autoUnarchive", active: true))
+        store.receive(Event(type: "messages", messages: [Message(chat: chat, sender: chat, text: "hello")]))
+        for _ in 0..<120 where store.prefs.archived.contains(chat) { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(store.prefs.archived.contains(chat))
+    }
+
+    func testStarBeforeOriginal() throws {
+        let db = try Database()
+        let original = Message(chat: "2@lid", sender: "2@lid", text: "note")
+        var star = Message(
+            chat: original.chat, sender: "me", mine: true, kind: "star", target: original.id, starred: true)
+        try db.ingest([star], unread: false)
+        XCTAssertTrue(try db.list().isEmpty)
+        try db.ingest([original], unread: false)
+        XCTAssertEqual(try db.list(starred: true).first?.id, original.id)
+        star.starred = false
+        try db.ingest([star], unread: false)
+        XCTAssertTrue(try db.list(starred: true).isEmpty)
     }
 
     func testReadThroughTimestamp() throws {
@@ -78,11 +97,12 @@ final class ChatSettingsTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let snapshot = try Data(contentsOf: file)
-        try cache.ingest([
-            Message(id: "AAAAAAAAAAAAAAAA", chat: "1@lid", sender: "me", mine: true),
-            Message(id: "CCCCCCCCCCCCCCCC", chat: "3@lid", sender: "3@lid"),
-            Message(id: "DDDDDDDDDDDDDDDD", chat: "4@lid", sender: "4@lid"),
-        ], unread: false)
+        try cache.ingest(
+            [
+                Message(id: "AAAAAAAAAAAAAAAA", chat: "1@lid", sender: "me", mine: true),
+                Message(id: "CCCCCCCCCCCCCCCC", chat: "3@lid", sender: "3@lid"),
+                Message(id: "DDDDDDDDDDDDDDDD", chat: "4@lid", sender: "4@lid"),
+            ], unread: false)
         XCTAssertThrowsError(try cache.archivedChats(from: file))
         try cache.ingest([Message(id: "BBBBBBBBBBBBBBBB", chat: "2@lid", sender: "me", mine: true)], unread: false)
         XCTAssertEqual(try cache.archivedChats(from: file), ["1@lid", "3@lid"])
@@ -90,7 +110,8 @@ final class ChatSettingsTests: XCTestCase {
     }
 
     func testLegacyPreferences() throws {
-        let old = #"{"muted":["m"],"pinned":["p"],"archived":["a"],"presence":true,"receipts":true,"notifications":false}"#
+        let old =
+            #"{"muted":["m"],"pinned":["p"],"archived":["a"],"presence":true,"receipts":true,"notifications":false}"#
         let prefs = try JSONDecoder().decode(Preferences.self, from: Data(old.utf8))
         XCTAssertEqual(prefs.archived, ["a"])
         XCTAssertNil(prefs.downloadPreviews)

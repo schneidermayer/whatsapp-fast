@@ -93,7 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
     @objc func toggleArchive() {
         guard let id = store.selected, store.panel == nil, store.online,
-            store.section != .calls, store.section != .updates else { return }
+            store.section != .calls, store.section != .updates
+        else { return }
         store.archive(id, !store.prefs.archived.contains(id))
     }
     @objc func findChat() {
@@ -134,7 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         find.target = self
         let chat = menu("Chat")
         chat.addItem(withTitle: "Chat Info", action: #selector(chatInfo), keyEquivalent: "I").target = self
-        chat.addItem(withTitle: "Archive or Unarchive", action: #selector(toggleArchive), keyEquivalent: "E").target = self
+        chat.addItem(withTitle: "Archive or Unarchive", action: #selector(toggleArchive), keyEquivalent: "E").target =
+            self
         let windows = menu("Window")
         windows.addItem(withTitle: "Show Chats", action: #selector(showWindow), keyEquivalent: "0").target = self
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")

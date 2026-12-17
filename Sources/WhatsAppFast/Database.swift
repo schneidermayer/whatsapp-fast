@@ -4,7 +4,12 @@ import SQLite3
 import UniformTypeIdentifiers
 
 enum MediaFilter: String, CaseIterable {
-    case all = "All", photos = "Photos", videos = "Videos", audio = "Audio", documents = "Files", links = "Links"
+    case all = "All"
+    case photos = "Photos"
+    case videos = "Videos"
+    case audio = "Audio"
+    case documents = "Files"
+    case links = "Links"
 }
 
 struct Summary: Identifiable {
@@ -146,7 +151,9 @@ final class Database: @unchecked Sendable {
     func importPreviews(from file: URL) throws -> (count: Int, chats: Set<String>) {
         try withOfficialChats(from: file) { rows in
             let chats = Set(rows.map { $0[0] })
-            let media = file.deletingLastPathComponent().resolvingSymlinksInPath().path + "/Message/"
+            let directory = open(file.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard directory >= 0 else { throw CacheFailure("Cannot open WhatsApp for Mac’s media folder.") }
+            defer { close(directory) }
             let matches = try run(
                 """
                 SELECT m.rowid,m.chat,i.ZXMPPTHUMBPATH
@@ -163,8 +170,9 @@ final class Database: @unchecked Sendable {
             var changed = Set<String>()
             var count = 0
             for row in matches where chats.contains(row[1]) {
-                guard let data = Self.preview(row[2], in: media) else { continue }
-                try run("UPDATE main.message SET data=json_set(data,'$.thumbnail',?) WHERE rowid=?",
+                guard let data = Self.preview(row[2], in: directory) else { continue }
+                try run(
+                    "UPDATE main.message SET data=json_set(data,'$.thumbnail',?) WHERE rowid=?",
                     [data.base64EncodedString(), row[0]])
                 changed.insert(row[1])
                 count += 1
@@ -173,9 +181,9 @@ final class Database: @unchecked Sendable {
         }
     }
 
-    private static func preview(_ path: String, in directory: String) -> Data? {
+    private static func preview(_ path: String, in directory: Int32) -> Data? {
         guard path.hasPrefix("Media/"), !path.split(separator: "/").contains("..") else { return nil }
-        let fd = open(directory + path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+        let fd = openat(directory, "Message/" + path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
@@ -210,6 +218,7 @@ final class Database: @unchecked Sendable {
     private func apply(_ action: Message, to m: inout Message) {
         guard m.kind != "delete" else { return }
         switch action.kind {
+        case "star": m.starred = action.starred
         case "vote":
             guard let vote = action.vote else { return }
             m.poll?.record(vote, from: action.mine ? "me" : action.sender)
@@ -220,6 +229,7 @@ final class Database: @unchecked Sendable {
         case "edit":
             guard m.mine == action.mine, m.mine || m.sender == action.sender else { return }
             m.text = action.text
+            m.card = action.card
             m.edited = true
         case "delete":
             guard m.mine == action.mine, m.mine || m.sender == action.sender else { return }
@@ -237,7 +247,7 @@ final class Database: @unchecked Sendable {
         var added = [Message]()
         do {
             for var m in incoming where (m.expires ?? .max) > now {
-                if let target = m.target, ["reaction", "edit", "delete", "vote"].contains(m.kind) {
+                if let target = m.target, ["reaction", "edit", "delete", "vote", "star"].contains(m.kind) {
                     if var original = try message(m.chat, target) {
                         apply(m, to: &original)
                         try update(original)
@@ -271,7 +281,16 @@ final class Database: @unchecked Sendable {
                         m.starred == true ? "1" : "0",
                         m.media ? "1" : "0", json(m),
                     ])
-                if sqlite3_changes(db) == 1 { added.append(m) }
+                if sqlite3_changes(db) == 1 {
+                    added.append(m)
+                } else if m.media || m.card != nil, let old = try message(m.chat, m.id),
+                    old.sender == m.sender, old.mine == m.mine, old.time == m.time, old.expires == m.expires,
+                    old.kind == "unsupported", !old.text.hasPrefix("View once")
+                {
+                    m.starred = old.starred ?? m.starred
+                    m.reactions = old.reactions
+                    try update(m)
+                }
             }
             try run("COMMIT")
             return added
@@ -298,7 +317,7 @@ final class Database: @unchecked Sendable {
 
     func list(
         chat: String? = nil, search: String = "", starred: Bool = false,
-        media: Bool = false, filter: MediaFilter = .all, limit: Int = 80
+        media: Bool = false, filter: MediaFilter = .all, limit: Int = 80, offset: Int = 0
     ) throws -> [Message] {
         var filters = [String]()
         var args = [String]()
@@ -321,15 +340,22 @@ final class Database: @unchecked Sendable {
             }
         }
         args.append(String(limit))
+        args.append(String(offset))
         let sql =
             "SELECT data FROM message WHERE " + filters.joined(separator: " AND ")
-            + " ORDER BY time DESC,rowid DESC LIMIT ?"
+            + " ORDER BY time DESC,rowid DESC LIMIT ? OFFSET ?"
         return try run(sql, args).map { try decode($0[0]) }
     }
 
-    func depth(_ m: Message) throws -> Int {
-        let rows = try run("SELECT count(*) FROM message WHERE chat=? AND time>=?", [m.chat, String(m.time)])
-        return Int(rows[0][0]) ?? 0
+    // Keep an old quote or search hit in view without decoding all newer messages.
+    func pageOffset(chat: String, around id: String) throws -> Int {
+        let row = try run(
+            """
+            SELECT COUNT(*) FROM message WHERE chat=? AND (time,rowid)>=(
+                SELECT time,rowid FROM message WHERE chat=? AND id=?)
+            """, [chat, chat, id])
+        let depth = Int(row[0][0]) ?? 0
+        return depth > 80 ? depth - 40 : 0
     }
 
     func clearUnread(_ chat: String, through: Int) throws -> Bool {
@@ -338,7 +364,9 @@ final class Database: @unchecked Sendable {
     }
 
     func markRead(_ chat: String, through: Int = .max) throws -> [String: [String]] {
-        let items: [Message] = try run("SELECT data FROM message WHERE chat=? AND unread=1 AND time<=?", [chat, String(through)]).map {
+        let items: [Message] = try run(
+            "SELECT data FROM message WHERE chat=? AND unread=1 AND time<=?", [chat, String(through)]
+        ).map {
             try decode($0[0])
         }
         if !items.isEmpty { _ = try clearUnread(chat, through: through) }
@@ -350,7 +378,8 @@ final class Database: @unchecked Sendable {
     }
 
     func expire(at timestamp: Int = now) throws -> Set<String> {
-        let due = try run("SELECT chat,json_extract(data,'$.path') FROM message WHERE expires>0 AND expires<=?", [String(timestamp)])
+        let due = try run(
+            "SELECT chat,json_extract(data,'$.path') FROM message WHERE expires>0 AND expires<=?", [String(timestamp)])
         for row in due where !row[1].isEmpty { discardMedia(row[1]) }
         if !due.isEmpty { try run("DELETE FROM message WHERE expires>0 AND expires<=?", [String(timestamp)]) }
         try run("DELETE FROM deferred WHERE time<?", [String(timestamp - 86400)])
