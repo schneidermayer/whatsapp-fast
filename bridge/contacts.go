@@ -20,11 +20,12 @@ import (
 )
 
 type contact struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Group   bool     `json:"group"`
-	Members []string `json:"members,omitzero"`
-	Admins  []string `json:"admins,omitzero"`
+	Community string   `json:"community,omitempty"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Group     bool     `json:"group"`
+	Members   []string `json:"members,omitzero"`
+	Admins    []string `json:"admins,omitzero"`
 }
 
 func (s *session) contacts(list ...contact) {
@@ -107,6 +108,11 @@ func (s *session) people(contacts map[types.JID]types.ContactInfo) []contact {
 
 func (s *session) group(info *types.GroupInfo) contact {
 	g := contact{ID: info.JID.String(), Name: info.Name, Group: true, Members: []string{}, Admins: []string{}}
+	if info.IsParent {
+		g.Community = g.ID
+	} else if !info.LinkedParentJID.IsEmpty() {
+		g.Community = info.LinkedParentJID.String()
+	}
 	for _, p := range info.Participants {
 		if p.Error != 0 {
 			continue
@@ -187,6 +193,11 @@ func (s *session) createGroup(ctx context.Context, r Request) error {
 	g := s.group(info)
 	s.contacts(g)
 	s.emit(event{"type": "ack", "request": r.Request, "chat": g.ID, "id": g.ID})
+	if info.IsParent {
+		g.Community = g.ID
+	} else if !info.LinkedParentJID.IsEmpty() {
+		g.Community = info.LinkedParentJID.String()
+	}
 	for _, p := range info.Participants {
 		if p.Error != 0 {
 			s.emit(failure("", errors.New("The group was created but WhatsApp could not add everyone.")))

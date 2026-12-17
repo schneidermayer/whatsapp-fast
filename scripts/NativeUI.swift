@@ -93,6 +93,83 @@ final class Fixture {
             read(field, "AXValue") as? String == "first\nsecond"
         }
     }
+    func menuItem(_ title: String) throws {
+        var item: AXUIElement?
+        try wait(title) {
+            item = find(app) {
+                read($0, "AXRole") as? String == "AXMenuItem" && read($0, "AXTitle") as? String == title
+            }
+            return item != nil
+        }
+        try press(item!)
+    }
+    func archive() throws {
+        try menuItem("Archive or Unarchive")
+        try wait("archive to clear the conversation") {
+            guard let window else { return false }
+            return find(window) { read($0, "AXIdentifier") as? String == "composer" } == nil
+        }
+        try press(element("tab.Archived"))
+        try press(element("row.12000@g.us"))
+        _ = try element("composer")
+        try menuItem("Archive or Unarchive")
+        try text("No archived chats")
+        try press(element("tab.Chats"))
+        _ = try element("row.12000@g.us")
+    }
+    func media() throws {
+        try press(element("tab.Communities"))
+        try press(element("community.12001@g.us"))
+        try text("Meet at the trailhead at 9?")
+        try press(element("tab.Chats"))
+        try press(element("row.41790000002@s.whatsapp.net"))
+        try text("Voice message")
+        try press(element("chatInfo"))
+        _ = try element("disappearingMessages")
+        try press(element("chat.media"))
+        _ = try element("media.filter")
+        try press(element("row.41790000002@s.whatsapp.net"))
+        try text("Voice message")
+    }
+    func messageMenu(_ title: String) throws {
+        var node = try element("message.keys")
+        for _ in 0..<4 {
+            if AXUIElementPerformAction(node, "AXShowMenu" as CFString) == .success {
+                try menuItem(title)
+                return
+            }
+            guard let parent = read(node, "AXParent") else { break }
+            node = parent as! AXUIElement
+        }
+        throw Failure("No message menu")
+    }
+    func sharing() throws {
+        try messageMenu("Reply")
+        try enter("Quoted reply")
+        try press(element("send"))
+        try text("Quoted reply")
+        try messageMenu("Forward…")
+        try press(element("recipient.41790000001@s.whatsapp.net"))
+        try press(element("forward.confirm"))
+        try text("Forwarded")
+        try text("Can you bring the little synth too?")
+    }
+    func poll() throws {
+        try press(element("chat.menu"))
+        try menuItem("New poll…")
+        try enter("When should we meet?", in: "poll.question")
+        try enter("Friday", in: "poll.option.0")
+        try enter("Saturday", in: "poll.option.1")
+        try press(element("poll.send"))
+        try text("When should we meet?")
+        var vote: AXUIElement?
+        try wait("first poll option") {
+            guard let window else { return false }
+            vote = find(window) { (read($0, "AXIdentifier") as? String)?.hasPrefix("poll.vote.") == true }
+            return vote != nil
+        }
+        try press(vote!)
+    }
     func statusLines() throws {
         try press(element("tab.Updates"))
         try press(element("status.author.41790000002@s.whatsapp.net"))
@@ -180,7 +257,7 @@ do {
         throw Failure("Quit whatsapp-fast before UI testing to isolate the demo.")
     }
     guard CommandLine.arguments.count > 1 else { throw Failure("Choose ui or e2e.") }
-    let cases = CommandLine.arguments[1] == "ui" ? ["navigation", "lifecycle", "group", "multiline", "statusLines"] : ["chat"]
+    let cases = CommandLine.arguments[1] == "ui" ? ["navigation", "lifecycle", "group", "multiline", "statusLines", "archive", "media", "sharing", "poll"] : ["chat"]
     let tests = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2)) : cases
     for name in tests {
         guard cases.contains(name) else { throw Failure("Unknown case: \(name)") }
@@ -188,6 +265,10 @@ do {
         defer { fixture.stop() }
         try fixture.start()
         switch name {
+        case "archive": try fixture.archive()
+        case "media": try fixture.media()
+        case "sharing": try fixture.sharing()
+        case "poll": try fixture.poll()
         case "statusLines": try fixture.statusLines()
         case "multiline": try fixture.multiline()
         case "group": try fixture.group()

@@ -9,6 +9,33 @@ struct Contact: Identifiable, Codable, Hashable {
     var group: Bool = false
     var members: [String]?
     var admins: [String]?
+    var community: String?
+}
+
+struct MessageCard: Codable, Equatable {
+    let title: String
+    var detail: String?
+    var url: URL?
+    var phone: String?
+}
+
+struct Ballot: Codable, Equatable {
+    let choices: [Data]
+    let timestamp: Int
+}
+
+struct Poll: Codable, Equatable {
+    let options: [String]
+    let limit: Int
+    var wireChat, wireSender: String?
+    var votes: [String: Ballot]?
+
+    mutating func record(_ vote: Ballot, from voter: String) {
+        guard vote.timestamp >= (votes?[voter]?.timestamp ?? 0),
+            limit == 0 || vote.choices.count <= limit else { return }
+        if votes == nil { votes = [:] }
+        votes?[voter] = vote
+    }
 }
 
 struct Message: Codable, Identifiable, Equatable {
@@ -24,24 +51,34 @@ struct Message: Codable, Identifiable, Equatable {
     var quote: String?
     var quoteText: String?
     var quoteName: String?
+    var card: MessageCard?
     var forwarded: Bool?
+    var forwardingScore: Int?
     var mentions: [String]?
     var mentionAliases: [String: String]?
     var filename: String?
     var path: String?
     var ref: String?
+    var thumbnail: Data?
+    var waveform: Data?
+    var seconds: Int?
     var expires: Int?
     var reactions: [String: String]?
     var edited: Bool?
     var starred: Bool?
     var receipt: String?
     var unread: Bool?
+    var poll: Poll?
+    var vote: Ballot?
 
     var media: Bool { ["image", "video", "sticker", "audio", "voice", "document"].contains(kind) }
     var preview: String {
         switch kind {
         case "delete": return "This message was deleted"
-        case "image", "video", "sticker", "audio", "voice", "document":
+        case "poll": return "Poll · " + text
+        case "voice":
+            return "Voice message" + (seconds.map { " · " + Self.duration($0) } ?? "")
+        case "image", "video", "sticker", "audio", "document":
             return [kind.capitalized, text.isEmpty ? (filename ?? "") : text].filter { !$0.isEmpty }.joined(
                 separator: " · ")
         default: return text
@@ -50,6 +87,18 @@ struct Message: Codable, Identifiable, Equatable {
 
     var date: Date { Date(timeIntervalSince1970: Double(time)) }
     var key: String { chat + "/" + id }
+
+    static func duration(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+struct ChatSetting: Decodable {
+    let chat: String
+    var archived: Bool?
+    var pinned: Bool?
+    var mutedUntil: Int?
+    var markedUnread: Bool?
 }
 
 struct Event: Decodable {
@@ -61,6 +110,8 @@ struct Event: Decodable {
     var messages: [Message]?
     var ids: [String]?
     var `self`: String?
+    var timers: [String: Int]?
+    var settings: [ChatSetting]?
 }
 
 struct Request: Encodable {
@@ -70,6 +121,8 @@ struct Request: Encodable {
     var text: String?
     var path: String?
     var kind: String?
+    var seconds: Int?
+    var waveform: Data?
     var mentions: [String]?
     var message: Message?
     var members: [String]?
@@ -77,6 +130,9 @@ struct Request: Encodable {
     var ids: [String]?
     var active: Bool?
     var id: String?
+    var timer: Int?
+    var options: [String]?
+    var time: Int?
 }
 
 final class Bridge {

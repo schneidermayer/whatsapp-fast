@@ -7,11 +7,14 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
 type fakeAccount struct {
+	patch        appstate.PatchInfo
+	timer        time.Duration
 	group        *types.GroupInfo
 	reads        []string
 	chat, sender types.JID
@@ -21,6 +24,11 @@ type fakeAccount struct {
 }
 
 func (f *fakeAccount) IsLoggedIn() bool { return true }
+
+func (f *fakeAccount) SendAppState(_ context.Context, patch appstate.PatchInfo) error {
+	f.patch = patch
+	return nil
+}
 
 func (f *fakeAccount) GetJoinedGroups(context.Context) ([]*types.GroupInfo, error) {
 	return []*types.GroupInfo{f.group}, nil
@@ -240,5 +248,57 @@ func TestGroupActions(t *testing.T) {
 	g = run("leave")
 	if fake.group != nil || g.Members == nil || g.Admins == nil || len(g.Members)+len(g.Admins) > 0 {
 		t.Fatal(g)
+	}
+}
+
+func (f *fakeAccount) SetDisappearingTimer(_ context.Context, chat types.JID, d time.Duration, at time.Time) error {
+	if chat.User == "403" || at.IsZero() {
+		return whatsmeow.ErrNotLoggedIn
+	}
+	f.chat, f.timer = chat, d
+	return nil
+}
+
+func TestChangeDisappearingTimer(t *testing.T) {
+	var got []event
+	s := newOfflineSession(t, func(v any) { got = append(got, v.(event)) })
+	account := &fakeAccount{}
+	s.transport = account
+	for _, r := range []Request{
+		{Chat: statusJID, Timer: new(uint32(86400))},
+		{Chat: peerJID},
+		{Chat: groupJID, Timer: new(uint32(120))},
+		{Chat: "403@lid", Timer: new(uint32(86400))},
+	} {
+		r.Type = "timer"
+		if s.handle(t.Context(), r) == nil || !account.chat.IsEmpty() || len(got) > 0 {
+			t.Fatalf("changed timer for invalid request: %+v", r)
+		}
+	}
+	for _, chat := range []string{peerJID, groupJID} {
+		for _, seconds := range []uint32{86400, 604800, 7776000, 0} {
+			got = nil
+			if err := s.handle(t.Context(), Request{Type: "timer", Chat: chat, Timer: &seconds, Request: "cmd"}); err != nil {
+				t.Fatal(err)
+			}
+			if account.chat.String() != chat || account.timer != time.Duration(seconds)*time.Second {
+				t.Fatal("sent the wrong chat timer")
+			}
+			if len(got) != 2 || got[0]["type"] != "timers" || got[0]["timers"].(map[string]uint32)[chat] != seconds ||
+				got[1]["type"] != "ack" || got[1]["request"] != "cmd" {
+				t.Fatal(got)
+			}
+			if s.messages.context(chat).GetExpiration() != seconds {
+				t.Fatal("wrong outgoing expiration")
+			}
+			restarted, err := newMessageService(s.client, s.dir, s.emit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restarted.emitTimers()
+			if got[2]["history"] != true || got[2]["timers"].(map[string]uint32)[chat] != seconds {
+				t.Fatal("wrong timer after restart")
+			}
+		}
 	}
 }

@@ -38,7 +38,31 @@ func (s *session) handleEvent(raw any) {
 	case *events.AppStateSyncComplete:
 		if e.Name == appstate.WAPatchCriticalUnblockLow {
 			s.requestContacts()
+		} else if e.Name == appstate.WAPatchRegularLow || e.Name == appstate.WAPatchRegularHigh {
+			s.cachedSettings()
 		}
+	case *events.Archive:
+		s.settings(chatSetting{Chat: normalize(s.client, e.JID), Archived: new(e.Action.GetArchived())})
+	case *events.UnarchiveChatsSetting:
+		if e.Action != nil && e.Action.UnarchiveChats != nil {
+			s.emit(event{"type": "autoUnarchive", "active": e.Action.GetUnarchiveChats()})
+		}
+	case *events.Pin:
+		s.settings(chatSetting{Chat: normalize(s.client, e.JID), Pinned: new(e.Action.GetPinned())})
+	case *events.Mute:
+		var until int64
+		if e.Action.GetMuted() {
+			until = time.UnixMilli(e.Action.GetMuteEndTimestamp()).Unix()
+		}
+		s.settings(chatSetting{Chat: normalize(s.client, e.JID), MutedUntil: &until})
+	case *events.Star:
+		s.emit(event{"type": "star", "chat": normalize(s.client, e.ChatJID), "id": e.MessageID, "active": e.Action.GetStarred()})
+	case *events.MarkChatAsRead:
+		through := e.Action.GetMessageRange().GetLastMessageTimestamp()
+		if through <= 0 || through > e.Timestamp.Unix() {
+			through = e.Timestamp.Unix()
+		}
+		s.emit(event{"type": "markRead", "chat": normalize(s.client, e.JID), "time": through, "active": e.Action.GetRead()})
 	case *events.PushNameSetting:
 		s.wg.Go(func() { s.presence(s.ctx) })
 	case *events.Contact:
@@ -56,6 +80,7 @@ func (s *session) handleEvent(raw any) {
 	case *events.GroupInfo:
 		if e.Ephemeral != nil {
 			s.messages.setTimer(e.JID.String(), e.Ephemeral.DisappearingTimer, e.Timestamp.Unix())
+			s.messages.saveTimers()
 		}
 		if e.Name != nil {
 			s.contacts(contact{ID: e.JID.String(), Name: e.Name.Name, Group: true})
@@ -79,6 +104,7 @@ func (s *session) handleEvent(raw any) {
 		if m := s.messages.convert(e, false); m != nil {
 			s.emit(event{"type": "messages", "history": false, "messages": []any{m}})
 		}
+		s.messages.saveTimers()
 	case *events.Receipt:
 		s.receipt(e)
 	case *events.ChatPresence:
@@ -125,6 +151,9 @@ func (s *session) receipt(e *events.Receipt) {
 const historyBatch = 64
 
 func (s *session) history(h *waHistorySync.HistorySync) {
+	if global := h.GetGlobalSettings(); global != nil && global.AutoUnarchiveChats != nil {
+		s.emit(event{"type": "autoUnarchive", "active": global.GetAutoUnarchiveChats()})
+	}
 	// Limit the pipe backlog and UI work per delivery even for large syncs.
 	var batch []any
 	flush := func() {
@@ -153,6 +182,7 @@ func (s *session) history(h *waHistorySync.HistorySync) {
 			return item{}
 		}
 		if m, ok := s.messages.convert(evt, true).(*Message); ok {
+			m.Starred = raw.GetStarred()
 			return item{m, s.messages.reactions(evt)}
 		}
 		return item{}
@@ -186,6 +216,7 @@ func (s *session) history(h *waHistorySync.HistorySync) {
 	for _, raw := range h.GetStatusV3Messages() {
 		emit(parse(types.StatusBroadcastJID, raw))
 	}
+	var settings []chatSetting
 	for _, c := range h.GetConversations() {
 		chat, err := parseJID(c.GetID())
 		if err != nil {
@@ -195,6 +226,20 @@ func (s *session) history(h *waHistorySync.HistorySync) {
 			if pn, err := parseJID(c.GetPnJID()); err == nil && pn.Server == types.DefaultUserServer {
 				chat = pn
 			}
+		}
+		if chat != types.StatusBroadcastJID && (c.Archived != nil || c.Pinned != nil || c.MuteEndTime != nil || c.MarkedAsUnread != nil) {
+			item := chatSetting{Chat: normalize(s.client, chat), Archived: c.Archived, MarkedUnread: c.MarkedAsUnread}
+			if c.Pinned != nil {
+				item.Pinned = new(c.GetPinned() > 0)
+			}
+			if c.MuteEndTime != nil {
+				until := int64(c.GetMuteEndTime())
+				if until > 1e12 {
+					until /= 1000
+				}
+				item.MutedUntil = &until
+			}
+			settings = append(settings, item)
 		}
 		if c.EphemeralExpiration != nil {
 			s.messages.setTimer(normalize(s.client, chat), c.GetEphemeralExpiration(), c.GetEphemeralSettingTimestamp())
@@ -234,6 +279,8 @@ func (s *session) history(h *waHistorySync.HistorySync) {
 		}
 	}
 	flush()
+	s.settings(settings...)
+	s.messages.saveTimers()
 	// Call history uses individual events. Don't overload the main thread
 	// with calls that the app's 200-entry recents list would discard.
 	calls := h.GetCallLogRecords()

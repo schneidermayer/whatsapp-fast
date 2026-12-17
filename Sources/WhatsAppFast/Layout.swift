@@ -56,14 +56,12 @@ struct RootView: View {
                             case .updates: UpdatesView(store: store)
                             default:
                                 HStack(spacing: 0) {
-                                    ChatList(store: store).frame(width: min(365, max(280, geo.size.width * 0.285)))
+                                    ChatList(store: store).frame(width: min(378, max(280, geo.size.width * 0.295)))
                                     Divider()
                                     if let chat = store.selected {
                                         Conversation(store: store, chat: chat).id(chat)
                                     } else {
-                                        ContentUnavailableView(
-                                            "whatsapp-fast", systemImage: "bubble.left.and.bubble.right",
-                                            description: Text("Select a chat or press ⌘N to start one."))
+                                        WelcomeView()
                                     }
                                 }
                             }
@@ -99,6 +97,7 @@ struct RootView: View {
             switch panel {
             case .settings: PreferencesView(store: store)
             case .info(let chat): InfoView(store: store, chat: chat)
+            case .poll(let chat): NewPollView(store: store, chat: chat)
             case .status: NewStatusView(store: store)
             default: RecipientView(store: store, panel: panel)
             }
@@ -106,44 +105,54 @@ struct RootView: View {
     }
 }
 
+private struct WelcomeView: View {
+    @Environment(\.colorScheme) var scheme
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "phone.bubble").font(.system(size: 50, weight: .medium)).padding(.bottom, 10)
+            Text("whatsapp-fast").font(.system(size: 34, weight: .bold))
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            Text("Version " + (version ?? "development")).font(.caption)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            Label("Select a chat or press ⌘N to start one", systemImage: "square.and.pencil")
+                .font(.callout).padding(.bottom, 30)
+        }
+        .foregroundStyle(.secondary)
+        .background(scheme == .dark ? Color(white: 0.045) : Color(white: 0.97))
+    }
+}
+
 struct Sidebar: View {
     @ObservedObject var store: Store
     let wide: Bool
+    @State private var more = true
     var body: some View {
-        content(wide).frame(width: wide ? 203 : 78).background(.regularMaterial)
-    }
-
-    private func content(_ wide: Bool) -> some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 0) {
             ForEach(SectionID.allCases, id: \.self) { item in
-                if item == .media { Divider().padding(.vertical, 8) }
-                Button {
-                    store.section = item
-                    store.query = ""
-                    store.search()
-                } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: item.icon).font(.system(size: 16))
-                            .frame(width: 26).foregroundStyle(Color.jade)
-                        if wide {
-                            Text(item.rawValue)
-                            Spacer()
-                            if item == .chats && store.unread > 0 {
-                                Text("\(store.unread)").foregroundStyle(.secondary)
-                            }
-                        }
+                if item == .archived {
+                    if wide {
+                        Button {
+                            more.toggle()
+                        } label: {
+                            HStack {
+                                Text("More").font(.caption.bold())
+                                Spacer()
+                                Image(systemName: more ? "chevron.down" : "chevron.right").font(.caption)
+                            }.foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 32)
+                                .contentShape(Rectangle())
+                        }.padding(.top, 10)
+                    } else {
+                        Divider().padding(.vertical, 8)
                     }
-                    .frame(maxWidth: .infinity).frame(height: 32).padding(.horizontal, 8)
-                    .background(
-                        store.section == item ? Color.primary.opacity(0.09) : .clear,
-                        in: RoundedRectangle(cornerRadius: 8)
-                    )
-                    .contentShape(Rectangle())
-                }.accessibilityIdentifier("tab." + item.rawValue).help(item.rawValue)
+                }
+                if !wide || more || (item != .archived && item != .starred) {
+                    tab(item)
+                }
             }
             Spacer()
             if store.demo { Text("Demo").font(.caption).foregroundStyle(.secondary) }
-            Divider()
             Button {
                 store.panel = .settings
             } label: {
@@ -157,7 +166,41 @@ struct Sidebar: View {
                 }.frame(height: 40).contentShape(Rectangle()).padding(.horizontal, 8)
             }.accessibilityIdentifier("settings").help("Settings")
         }
-        .buttonStyle(.plain).padding(.horizontal, 10).padding(.top, 49).padding(.bottom, 5)
+        .buttonStyle(.plain).padding(.horizontal, 10).padding(.top, 41).padding(.bottom, 5)
+        .frame(width: wide ? 226 : 78).background(.regularMaterial)
+        .onChange(of: store.section) { if [.archived, .starred].contains(store.section) { more = true } }
+    }
+
+    private func tab(_ item: SectionID) -> some View {
+        Button {
+            if item == .media {
+                store.browseMedia()
+            } else {
+                store.section = item
+                store.query = ""
+                store.search()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: item.icon).font(.system(size: 17)).frame(width: 24)
+                if wide {
+                    Text(item.rawValue)
+                    Spacer()
+                    if item == .chats && store.unread > 0 { Text("\(store.unread)") }
+                    if item == .archived {
+                        let count = store.chats.lazy.filter { store.prefs.archived.contains($0.id) && store.hasUnread($0.id) }.count
+                        if count > 0 { Text("\(count)") }
+                    }
+                }
+            }
+            .foregroundStyle(store.section == item ? Color.primary : .secondary)
+            .frame(maxWidth: .infinity).frame(height: 32).padding(.horizontal, 10)
+            .background(
+                store.section == item ? Color.primary.opacity(0.09) : .clear,
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .contentShape(Rectangle())
+        }.accessibilityIdentifier("tab." + item.rawValue).help(item.rawValue)
     }
 }
 
@@ -202,56 +245,135 @@ struct PairView: View {
 struct ChatList: View {
     @ObservedObject var store: Store
     @State private var unread = false
+    @State private var groupsOnly = false
     var body: some View {
+        let chats = rows
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
-                Text(store.section.rawValue).font(.system(size: 22, weight: .bold))
-                Spacer()
-                Button {
-                    unread.toggle()
-                } label: {
-                    Image(
-                        systemName: unread
-                            ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                }.help("Unread only")
-                Button {
-                    store.panel = .newChat
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                }.accessibilityIdentifier("newChat").help("New chat")
-            }.font(.system(size: 17)).buttonStyle(.plain).padding(.horizontal, 18).frame(height: 56)
-            SearchBar(query: $store.query).padding(.horizontal, 14).padding(.bottom, 12)
+            header
+            SearchBar(query: $store.query).padding(.horizontal, 16).padding(.bottom, 10)
+            if store.section == .media {
+                HStack {
+                    if let chat = store.mediaChat {
+                        Button {
+                            store.browseMedia()
+                        } label: {
+                            Label(store.name(chat), systemImage: "xmark.circle.fill").lineLimit(1)
+                        }.help("Show all chats")
+                    }
+                    Spacer()
+                    Picker("Show", selection: $store.mediaFilter) {
+                        ForEach(MediaFilter.allCases, id: \.self) { Text($0.rawValue) }
+                    }.labelsHidden().fixedSize().accessibilityIdentifier("media.filter")
+                        .onChange(of: store.mediaFilter) { store.search() }
+                }.padding(.horizontal, 16).padding(.bottom, 8)
+            }
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if store.section != .media && store.section != .starred {
-                        ForEach(rows) { row in
+                    if store.section == .communities {
+                        communities
+                    } else {
+                        ForEach(chats) { row in
                             rowView(row.message, count: row.unread)
                                 .contextMenu { ChatActions(store: store, id: row.id) }
                         }
                     }
                     if !store.results.isEmpty {
-                        Text("Messages").font(.headline).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                        if !chats.isEmpty {
+                            Text("Messages").font(.headline).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding()
+                        }
                         ForEach(store.results, id: \.key) { m in rowView(m, count: 0, match: true) }
-                    } else if rows.isEmpty || [.media, .starred].contains(store.section) {
-                        Text("No results").foregroundStyle(.secondary).padding()
+                    } else if chats.isEmpty && store.section != .communities {
+                        Text(store.query.isEmpty && store.section == .archived ? "No archived chats" : "No results")
+                            .foregroundStyle(.secondary).padding()
                     }
                 }.padding(.horizontal, 9)
-            }
+            }.id(store.section)
         }.background(Color.panel)
             .task(id: store.query) {
                 if !store.query.isEmpty { try? await Task.sleep(for: .milliseconds(180)) }
                 if !Task.isCancelled { store.search() }
             }
+            .onChange(of: store.section) {
+                unread = false
+                groupsOnly = false
+            }
+    }
+
+    private var header: some View {
+        HStack {
+            Menu {
+                Button("New chat…") { store.panel = .newChat }
+                Button("New group…") { store.panel = .group }
+                if [.chats, .archived].contains(store.section) {
+                    Divider()
+                    Toggle("Unread only", isOn: $unread)
+                    Toggle("Groups only", isOn: $groupsOnly)
+                }
+                if let chat = store.selected {
+                    Divider()
+                    Button("New poll…") { store.panel = .poll(chat) }
+                        .disabled(!store.online || store.contacts[chat]?.members == [])
+                    ChatActions(store: store, id: chat)
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+                    .frame(width: 36, height: 36).background(Color.primary.opacity(0.09), in: Circle())
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+                .accessibilityIdentifier("chat.menu")
+            Spacer()
+            Button {
+                unread = false
+                groupsOnly = false
+            } label: {
+                Text(
+                    unread && groupsOnly
+                        ? "Unread groups" : unread ? "Unread" : groupsOnly ? "Groups" : store.section.rawValue
+                )
+                .font(.system(size: 14, weight: .bold))
+            }.foregroundStyle(.primary)
+            Spacer()
+            Button {
+                store.panel = .newChat
+            } label: {
+                Image(systemName: "plus").font(.system(size: 18, weight: .medium))
+                    .frame(width: 36, height: 36).background(Color.primary.opacity(0.12), in: Circle())
+            }.accessibilityIdentifier("newChat").help("New chat")
+        }.buttonStyle(.plain).padding(.horizontal, 11).frame(height: 56)
+    }
+
+    @ViewBuilder private var communities: some View {
+        let groups = Dictionary(
+            grouping: store.contacts.values.filter {
+                $0.community != nil && $0.community != $0.id && $0.members != []
+                    && (store.query.isEmpty || $0.name.localizedCaseInsensitiveContains(store.query)
+                        || store.name($0.community ?? "").localizedCaseInsensitiveContains(store.query))
+            }, by: { $0.community ?? "" })
+        if groups.isEmpty { Text("No linked groups").foregroundStyle(.secondary).padding() }
+        ForEach(groups.keys.sorted(), id: \.self) { id in
+            Text(store.name(id)).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding()
+            ForEach((groups[id] ?? []).sorted { $0.name < $1.name }) { group in
+                Button {
+                    store.open(group.id)
+                } label: {
+                    HStack {
+                        Avatar(store: store, jid: group.id)
+                        Text(group.name).lineLimit(1)
+                        Spacer()
+                    }.padding(9).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("community." + group.id)
+            }
+        }
     }
 
     private var rows: [Summary] {
-        store.chats.filter { row in
-            let visible =
-                store.section == .groups
-                ? row.id.hasSuffix("@g.us") : (store.prefs.archived.contains(row.id) == (store.section == .archived))
-            return visible && (!unread || row.unread > 0)
-                && (store.query.isEmpty || store.name(row.id).localizedCaseInsensitiveContains(store.query))
+        guard store.section == .chats || store.section == .archived else { return [] }
+        return store.chats.filter { row in
+            let archived = store.prefs.archived.contains(row.id)
+            return (archived == (store.section == .archived) || (store.section == .chats && !store.query.isEmpty))
+                && (!groupsOnly || row.id.hasSuffix("@g.us")) && (!unread || store.hasUnread(row.id))
+                && (store.query.isEmpty || store.name(row.id).localizedCaseInsensitiveContains(store.query)
+                    || CallDestination.phone(row.id)?.contains(store.query) == true)
         }
     }
 
@@ -261,7 +383,11 @@ struct ChatList: View {
             store.open(m.chat, at: match ? m : nil)
         } label: {
             HStack(spacing: 10) {
-                Avatar(store: store, jid: m.chat, size: 48)
+                if match && m.media {
+                    Thumbnail(message: m, size: 48)
+                } else {
+                    Avatar(store: store, jid: m.chat, size: 48)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(store.name(m.chat)).font(.system(size: 14, weight: .semibold)).lineLimit(1)
@@ -274,38 +400,52 @@ struct ChatList: View {
                         .font(.system(size: 12)).foregroundStyle(count > 0 ? Color.jade : .secondary)
                     }
                     HStack {
-                        if store.typing[m.chat] != nil {
+                        if !match && store.typing[m.chat] != nil {
                             Text("typing…").foregroundStyle(Color.jade)
+                        } else if !match, let draft = store.drafts[m.chat], store.selected != m.chat {
+                            (Text("Draft: ").foregroundColor(.jade) + Text(draft)).lineLimit(1)
                         } else {
                             let prefix =
                                 m.mine ? "You: " : (m.chat.hasSuffix("@g.us") ? store.name(m.sender) + ": " : "")
                             Text(prefix + m.preview).lineLimit(1).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
+                        if store.section == .chats && store.prefs.archived.contains(m.chat) {
+                            Image(systemName: "archivebox").foregroundStyle(.secondary)
+                        }
                         if store.prefs.muted.contains(m.chat) {
                             Image(systemName: "bell.slash.fill").foregroundStyle(.secondary)
                         }
                         if store.prefs.pinned.contains(m.chat) {
                             Image(systemName: "pin.fill").foregroundStyle(.secondary)
                         }
-                        if count > 0 {
+                        if !match && count == 0 && store.prefs.markedUnread?.contains(m.chat) == true {
+                            Circle().fill(Color.jade).frame(width: 11, height: 11).accessibilityLabel("Unread")
+                        } else if count > 0 {
                             Text("\(count)").font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 5)
                                 .frame(minWidth: 18, minHeight: 18).background(Color.jade, in: Capsule())
                         }
                     }
                 }.frame(height: 69).overlay(alignment: .bottom) { if !selected { Divider() } }
             }.padding(.horizontal, 10).contentShape(Rectangle())
-                .background(selected ? Color.jade.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                .background(selected ? Color.primary.opacity(0.095) : .clear, in: RoundedRectangle(cornerRadius: 10))
         }.buttonStyle(.plain).accessibilityIdentifier("row." + m.chat)
     }
 }
 
 struct SearchBar: View {
     @Binding var query: String
+    var chat = false
+    @FocusState private var focused: Bool
     var body: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search", text: $query).textFieldStyle(.plain).accessibilityIdentifier("search")
+            TextField("Search", text: $query).textFieldStyle(.plain)
+                .accessibilityIdentifier(chat ? "findInChat" : "search").focused($focused)
+                .onAppear { if chat { focused = true } }
+                .onReceive(NotificationCenter.default.publisher(for: .searchChats)) { _ in
+                    if !chat { focused = true }
+                }
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -313,6 +453,6 @@ struct SearchBar: View {
                     Image(systemName: "xmark.circle.fill")
                 }.buttonStyle(.plain)
             }
-        }.padding(.horizontal, 9).frame(height: 30).background(Color.primary.opacity(0.065), in: Capsule())
+        }.padding(.horizontal, 13).frame(height: 36).background(Color.primary.opacity(0.065), in: Capsule())
     }
 }

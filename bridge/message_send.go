@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -19,7 +20,7 @@ func (s *messageService) handle(ctx context.Context, r Request) error {
 		return err
 	}
 	m := r.Message
-	if r.Type != "send" || m != nil {
+	if (r.Type != "send" && r.Type != "poll") || m != nil {
 		if m == nil || m.ID == "" || m.expired() {
 			return errors.New("That message is unavailable")
 		}
@@ -57,7 +58,19 @@ func (s *messageService) handle(ctx context.Context, r Request) error {
 		MessageSource: types.MessageSource{Chat: chat, Sender: s.client.Store.GetJID(), IsFromMe: true, IsGroup: chat.Server == types.GroupServer},
 		ID:            result.ID, Timestamp: result.Timestamp,
 	}, RawMessage: wire}).UnwrapRaw()
-	if sent, ok := s.convert(evt, false).(*Message); ok {
+	var sent *Message
+	if r.Type == "vote" {
+		sent = &Message{ID: result.ID, Chat: r.Chat, Mine: true, Sender: normalize(s.client, evt.Info.Sender),
+			Time: result.Timestamp.Unix(), Kind: "vote", Target: m.ID, Expires: m.Expires,
+			Vote: new(ballot(whatsmeow.HashPollOptions(r.Options), wire.PollUpdateMessage.GetSenderTimestampMS()))}
+	} else {
+		sent, _ = s.convert(evt, false).(*Message)
+	}
+	if sent != nil {
+		if sent.Poll != nil && !result.Sender.IsEmpty() && !result.Chat.IsEmpty() {
+			sent.Poll.WireChat = result.Chat.ToNonAD().String()
+			sent.Poll.WireSender = result.Sender.ToNonAD().String()
+		}
 		// Keep the original file available for preview without downloading it.
 		if r.Type == "send" && r.Path != "" {
 			sent.Path, sent.Filename = r.Path, filepath.Base(r.Path)
@@ -71,6 +84,10 @@ func (s *messageService) handle(ctx context.Context, r Request) error {
 func (s *messageService) outgoing(ctx context.Context, r Request, chat types.JID) (*waE2E.Message, error) {
 	m := r.Message
 	switch r.Type {
+	case "poll":
+		return s.createPoll(r)
+	case "vote":
+		return s.vote(ctx, r, chat)
 	case "react":
 		sender, err := s.participant(ctx, chat, m.Sender)
 		if err != nil {
@@ -96,7 +113,8 @@ func (s *messageService) outgoing(ctx context.Context, r Request, chat types.JID
 		return s.client.BuildEdit(chat, m.ID, edited), nil
 	case "forward":
 		ci := s.context(r.Chat)
-		ci.IsForwarded, ci.ForwardingScore = new(true), new(uint32(1))
+		score := min(m.ForwardingScore, 255) + 1
+		ci.IsForwarded, ci.ForwardingScore = new(true), &score
 		return m.content(ci)
 	case "send":
 		ci := s.context(r.Chat)

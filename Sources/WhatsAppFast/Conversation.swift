@@ -6,6 +6,8 @@ struct Conversation: View {
     let chat: String
     @State private var firstVisible = true
     @State private var atBottom = true
+    @State private var selection: Set<String>?
+    @State private var highlight: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,6 +17,15 @@ struct Conversation: View {
                 } label: {
                     HStack {
                         Avatar(store: store, jid: chat, size: 36)
+                            .overlay(alignment: .bottomTrailing) {
+                                if let seconds = store.timers[chat] {
+                                    Image(systemName: "timer").font(.caption.bold()).padding(2)
+                                        .background(Color.panel, in: Circle())
+                                        .help(
+                                            "Disappearing messages · "
+                                                + (MessageTimer(rawValue: seconds)?.title ?? "On"))
+                                }
+                            }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(store.name(chat)).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                             if let sender = store.typing[chat] {
@@ -35,11 +46,23 @@ struct Conversation: View {
                 }
                 .help("Find in chat")
             }.padding(.horizontal, 18).frame(height: 56).buttonStyle(.plain)
-            if store.find { SearchBar(query: $store.chatQuery).padding(.horizontal).padding(.bottom, 9) }
+            if store.find { SearchBar(query: $store.chatQuery, chat: true).padding(.horizontal).padding(.bottom, 9) }
             Divider()
             timeline
             Divider()
-            if store.contacts[chat]?.members == [] && chat.hasSuffix("@g.us") {
+            if let selection {
+                let items = store.thread.filter { selection.contains($0.id) && $0.canShare }
+                HStack {
+                    Button("Cancel") { self.selection = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Text("\(items.count) selected")
+                    Spacer()
+                    Button("Forward…") {
+                        store.panel = .forward(items)
+                        self.selection = nil
+                    }.accessibilityIdentifier("selection.forward").disabled(items.isEmpty)
+                }.padding()
+            } else if store.contacts[chat]?.members == [] && chat.hasSuffix("@g.us") {
                 Text("You are no longer a member of this group.").foregroundStyle(.secondary).padding()
             } else {
                 Composer(store: store, chat: chat)
@@ -78,8 +101,9 @@ struct Conversation: View {
                             }
                             Bubble(
                                 store: store, m: m, groupStart: day || m.sender != previous?.sender,
-                                width: geo.size.width * 0.66
+                                width: geo.size.width * 0.66, selection: $selection
                             )
+                            .background(highlight == m.id ? Color.jade.opacity(0.18) : .clear)
                             .id(m.id)
                         }
                         Color.clear.frame(height: 1).id("end")
@@ -103,19 +127,22 @@ struct Conversation: View {
                         DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
                     }
                 }
-                .onChange(of: store.thread, initial: true) {
-                    if let id = store.jump, store.thread.contains(where: { $0.id == id }) {
-                        DispatchQueue.main.async {
-                            reader.scrollTo(id, anchor: .center)
-                            store.jump = nil
-                        }
+                .task(
+                    id: store.jump.flatMap { target in
+                        store.thread.contains(where: { $0.id == target }) ? target : nil
                     }
+                ) {
+                    guard let id = store.jump, store.thread.contains(where: { $0.id == id }) else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, store.jump == id else { return }
+                    reader.scrollTo(id, anchor: .center)
+                    highlight = id
+                    store.jump = nil
                 }
-                .onChange(of: store.jump) {
-                    if let id = store.jump, store.thread.contains(where: { $0.id == id }) {
-                        reader.scrollTo(id, anchor: .center)
-                        store.jump = nil
-                    }
+                .task(id: highlight) {
+                    guard highlight != nil else { return }
+                    try? await Task.sleep(for: .seconds(1.2))
+                    if !Task.isCancelled { withAnimation { highlight = nil } }
                 }
                 .background(Wallpaper())
             }
@@ -160,6 +187,7 @@ struct Bubble: View {
     let m: Message
     let groupStart: Bool
     let width: CGFloat
+    @Binding var selection: Set<String>?
     @State private var hover = false
     @State private var reacting = false
     @State private var customEmoji = ""
@@ -176,6 +204,15 @@ struct Bubble: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
+            if let selection, m.canShare {
+                let checked = selection.contains(m.id)
+                Button {
+                    if checked { self.selection?.remove(m.id) } else { self.selection?.insert(m.id) }
+                } label: {
+                    Image(systemName: checked ? "checkmark.circle.fill" : "circle").font(.title2)
+                }.buttonStyle(.plain).disabled(!checked && selection.count >= Forwarding.maxMessages)
+                    .accessibilityIdentifier("select." + m.id)
+            }
             if m.mine {
                 Spacer(minLength: 0)
                 tools
@@ -223,7 +260,10 @@ struct Bubble: View {
                     .foregroundStyle(scheme == .dark ? Color.mint : Color(red: 0, green: 0.45, blue: 0.37))
             }
             if m.forwarded == true {
-                Label("Forwarded", systemImage: "arrowshape.turn.up.right").italic().foregroundStyle(.secondary)
+                Label(
+                    (m.forwardingScore ?? 0) >= 5 ? "Forwarded many times" : "Forwarded",
+                    systemImage: "arrowshape.turn.up.right"
+                ).italic().foregroundStyle(.secondary)
             }
             if let quote = m.quote {
                 Button {
@@ -233,17 +273,36 @@ struct Bubble: View {
                         store.locate(m.chat, id: quote)
                     }
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.name(m.quoteName ?? "Reply")).bold().foregroundStyle(
-                            scheme == .dark ? Color.mint : Color.jade)
-                        Text(m.quoteText ?? "Message").lineLimit(2)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(store.name(m.quoteName ?? "Reply")).bold().foregroundStyle(
+                                scheme == .dark ? Color.mint : Color.jade)
+                            Text(m.quoteText ?? "Message").lineLimit(2)
+                        }
+                        if let original = store.thread.first(where: { $0.id == quote }), original.media {
+                            Thumbnail(message: original, size: 40)
+                        }
                     }.padding(7).background(Color.primary.opacity(0.06)).overlay(alignment: .leading) {
                         Color.jade.frame(width: 3)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                 }.buttonStyle(.plain)
             }
+            if let card = m.card, m.text.contains(card.url?.absoluteString ?? "") || m.kind != "text" {
+                if let url = card.url, ["http", "https"].contains(url.scheme) {
+                    Link(destination: url) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(card.title, systemImage: m.kind == "location" ? "mappin.circle" : "link")
+                                .font(.headline).lineLimit(2)
+                            if let detail = card.detail { Text(detail).font(.caption).lineLimit(1) }
+                        }.padding(9).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                    }.buttonStyle(.plain)
+                } else if let phone = card.phone, let id = RecipientView.phoneID(phone) {
+                    Button(card.title, systemImage: "message") { store.open(id) }
+                }
+            }
             if m.media { MediaView(store: store, message: m) }
+            if let poll = m.poll { PollView(store: store, message: m, poll: poll) }
             StampedText {
                 bodyText
                 stamp
@@ -254,7 +313,7 @@ struct Bubble: View {
     @ViewBuilder private var bodyText: some View {
         if m.kind == "delete" {
             Text(m.preview).italic().foregroundStyle(.secondary)
-        } else if !m.text.isEmpty {
+        } else if m.poll == nil && !m.text.isEmpty {
             Text(displayText).accessibilityIdentifier("message." + m.id).font(.system(size: 14)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -277,7 +336,9 @@ struct Bubble: View {
         HStack(spacing: 3) {
             if m.starred == true { Image(systemName: "star.fill") }
             if m.edited == true { Text("edited") }
-            if let t = m.expires, t > 0 { Image(systemName: "timer") }
+            if let t = m.expires, t > 0 {
+                Image(systemName: "timer").help("Disappears " + Date(timeIntervalSince1970: Double(t)).formatted())
+            }
             Text(m.date, style: .time)
             if m.mine {
                 Text(m.receipt == nil ? "✓" : "✓✓").kerning(-2).padding(.trailing, 2)
@@ -288,6 +349,20 @@ struct Bubble: View {
 
     private var tools: some View {
         HStack(spacing: 4) {
+            if m.canShare {
+                Button {
+                    reply()
+                } label: {
+                    Image(systemName: "arrowshape.turn.up.left")
+                }
+                .buttonStyle(.plain).help("Reply").accessibilityIdentifier("reply." + m.id)
+                Button {
+                    store.panel = .forward([m])
+                } label: {
+                    Image(systemName: "arrowshape.turn.up.right")
+                }
+                .buttonStyle(.plain).help("Forward").accessibilityIdentifier("forward." + m.id)
+            }
             Button {
                 reacting = true
             } label: {
@@ -319,17 +394,23 @@ struct Bubble: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }.padding(6).background(.regularMaterial, in: Capsule())
-            .opacity((hover || reacting) && m.kind != "delete" ? 1 : 0)
+            .opacity((hover || reacting) && selection == nil && m.kind != "delete" ? 1 : 0)
+            .allowsHitTesting((hover || reacting) && selection == nil && m.kind != "delete")
     }
 
     @ViewBuilder private var actions: some View {
         if m.kind != "delete" {
-            Button("Reply") { reply() }
+            if m.canShare {
+                Button("Reply") { reply() }
+                Button("Forward…") { store.panel = .forward([m]) }
+                Button("Select messages…") { selection = [m.id] }
+            }
             Button("React…") { reacting = true }
-            Button("Forward…") { store.panel = .forward(m) }
-            Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(m.text, forType: .string)
+            if !m.text.isEmpty {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(m.text, forType: .string)
+                }
             }
             Button(m.starred == true ? "Unstar" : "Star") { store.star(m) }
             if m.mine {
@@ -344,6 +425,7 @@ struct Bubble: View {
         }
     }
     private func reply() {
+        guard m.canShare, selection == nil else { return }
         store.edit = nil
         store.quote = m
     }

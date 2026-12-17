@@ -1,5 +1,11 @@
 import Foundation
+import ImageIO
 import SQLite3
+import UniformTypeIdentifiers
+
+enum MediaFilter: String, CaseIterable {
+    case all = "All", photos = "Photos", videos = "Videos", audio = "Audio", documents = "Files", links = "Links"
+}
 
 struct Summary: Identifiable {
     var id: String { message.chat }
@@ -23,7 +29,8 @@ final class Database: @unchecked Sendable {
     init(root: URL? = nil) throws {
         self.root = root
         let path = root?.appendingPathComponent("chats.sqlite").path ?? ":memory:"
-        guard sqlite3_open(path, &db) == SQLITE_OK else { throw CacheFailure("Cannot open chat cache.") }
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI
+        guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK else { throw CacheFailure("Cannot open chat cache.") }
         guard
             sqlite3_exec(
                 db,
@@ -100,6 +107,91 @@ final class Database: @unchecked Sendable {
         try run("SELECT data FROM metadata WHERE key=?", [key]).first.map { try decode($0[0]) }
     }
 
+    // Chat IDs can differ across devices. Match message IDs and direction, and
+    // require outgoing matches in multiple chats before trusting this account.
+    private func withOfficialChats<T>(from file: URL, _ read: ([[String]]) throws -> T) throws -> T {
+        let unavailable = CacheFailure("Cannot read WhatsApp for Mac’s local data. Check access and try again.")
+        guard file.isFileURL, (try? run("ATTACH DATABASE ? AS official", [file.absoluteString + "?mode=ro"])) != nil
+        else { throw unavailable }
+        defer { _ = try? run("DETACH DATABASE official") }
+        try run("BEGIN")
+        var committed = false
+        defer { if !committed { _ = try? run("ROLLBACK") } }
+        guard sqlite3_db_readonly(db, "official") == 1,
+            let rows = try? run(
+                """
+                SELECT m.chat, MIN(c.ZARCHIVED), MAX(o.ZISFROMME), c.Z_PK
+                FROM main.message m
+                CROSS JOIN official.ZWAMESSAGE o ON o.ZSTANZAID=m.id
+                JOIN official.ZWACHATSESSION c ON c.Z_PK=o.ZCHATSESSION
+                WHERE m.chat<>? AND length(m.id)>=16 AND o.ZISFROMME=json_extract(m.data,'$.mine')
+                GROUP BY m.chat HAVING count(DISTINCT c.Z_PK)=1
+                """, [statusID])
+        else { throw unavailable }
+        guard Set(rows.filter { $0[2] == "1" }.map { $0[3] }).count >= 2 else {
+            throw CacheFailure("Could not verify the same WhatsApp account from sent messages in two chats.")
+        }
+        let result = try read(rows)
+        try run("COMMIT")
+        committed = true
+        return result
+    }
+
+    func archivedChats(from file: URL) throws -> Set<String> {
+        try withOfficialChats(from: file) { rows in
+            Set(rows.compactMap { $0[1] == "1" ? $0[0] : nil })
+        }
+    }
+
+    func importPreviews(from file: URL) throws -> (count: Int, chats: Set<String>) {
+        try withOfficialChats(from: file) { rows in
+            let chats = Set(rows.map { $0[0] })
+            let media = file.deletingLastPathComponent().resolvingSymlinksInPath().path + "/Message/"
+            let matches = try run(
+                """
+                SELECT m.rowid,m.chat,i.ZXMPPTHUMBPATH
+                FROM main.message m
+                CROSS JOIN official.ZWAMESSAGE o ON o.ZSTANZAID=m.id
+                JOIN official.ZWAMEDIAITEM i ON i.Z_PK=o.ZMEDIAITEM
+                WHERE m.media=1 AND m.expires=0 AND length(m.id)>=16
+                    AND o.ZISFROMME=json_extract(m.data,'$.mine')
+                    AND json_extract(m.data,'$.kind')=CASE o.ZMESSAGETYPE WHEN 1 THEN 'image' WHEN 2 THEN 'video' END
+                    AND json_extract(m.data,'$.ref')<>'' AND json_extract(m.data,'$.path') IS NULL
+                    AND json_extract(m.data,'$.thumbnail') IS NULL AND i.ZXMPPTHUMBPATH LIKE 'Media/%'
+                GROUP BY m.id HAVING count(*)=1
+                """)
+            var changed = Set<String>()
+            var count = 0
+            for row in matches where chats.contains(row[1]) {
+                guard let data = Self.preview(row[2], in: media) else { continue }
+                try run("UPDATE main.message SET data=json_set(data,'$.thumbnail',?) WHERE rowid=?",
+                    [data.base64EncodedString(), row[0]])
+                changed.insert(row[1])
+                count += 1
+            }
+            return (count, changed)
+        }
+    }
+
+    private static func preview(_ path: String, in directory: String) -> Data? {
+        guard path.hasPrefix("Media/"), !path.split(separator: "/").contains("..") else { return nil }
+        let fd = open(directory + path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        let limit = 24 * 1024
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit,
+            let data = try? file.read(upToCount: limit + 1), data.count == info.st_size,
+            let image = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(image),
+            [UTType.jpeg, .png, .webP].contains(where: { $0.identifier == type as String }),
+            let metadata = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+            let width = metadata[kCGImagePropertyPixelWidth] as? Int, (1...1024).contains(width),
+            let height = metadata[kCGImagePropertyPixelHeight] as? Int, (1...1024).contains(height)
+        else { return nil }
+        return data
+    }
+
     func reset() throws {
         for table in ["message", "metadata", "deferred"] { try run("DELETE FROM " + table) }
         try run("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -118,6 +210,9 @@ final class Database: @unchecked Sendable {
     private func apply(_ action: Message, to m: inout Message) {
         guard m.kind != "delete" else { return }
         switch action.kind {
+        case "vote":
+            guard let vote = action.vote else { return }
+            m.poll?.record(vote, from: action.mine ? "me" : action.sender)
         case "reaction":
             var reactions = m.reactions ?? [:]
             reactions[action.mine ? "me" : action.sender] = action.text.isEmpty ? nil : action.text
@@ -128,7 +223,7 @@ final class Database: @unchecked Sendable {
             m.edited = true
         case "delete":
             guard m.mine == action.mine, m.mine || m.sender == action.sender else { return }
-            discard(m)
+            discardMedia(m.path)
             m = Message(
                 id: m.id, chat: m.chat, sender: m.sender, mine: m.mine, time: m.time,
                 kind: "delete", expires: m.expires)
@@ -142,7 +237,7 @@ final class Database: @unchecked Sendable {
         var added = [Message]()
         do {
             for var m in incoming where (m.expires ?? .max) > now {
-                if let target = m.target, ["reaction", "edit", "delete"].contains(m.kind) {
+                if let target = m.target, ["reaction", "edit", "delete", "vote"].contains(m.kind) {
                     if var original = try message(m.chat, target) {
                         apply(m, to: &original)
                         try update(original)
@@ -157,6 +252,17 @@ final class Database: @unchecked Sendable {
                     "SELECT data FROM deferred WHERE chat=? AND target=? ORDER BY time", [m.chat, m.id])
                 for row in pending { apply(try decode(row[0]), to: &m) }
                 if !pending.isEmpty { try run("DELETE FROM deferred WHERE chat=? AND target=?", [m.chat, m.id]) }
+                if let poll = m.poll, var existing = try message(m.chat, m.id) {
+                    if existing.kind == "unsupported" {
+                        existing.kind = "poll"
+                        existing.text = m.text
+                        existing.poll = poll
+                    } else if existing.poll?.options == poll.options {
+                        for (voter, vote) in poll.votes ?? [:] { existing.poll?.record(vote, from: voter) }
+                    }
+                    if existing.poll != nil { try update(existing) }
+                    continue
+                }
                 try run(
                     "INSERT OR IGNORE INTO message VALUES(?,?,?,?,?,?,?,?,?)",
                     [
@@ -192,7 +298,7 @@ final class Database: @unchecked Sendable {
 
     func list(
         chat: String? = nil, search: String = "", starred: Bool = false,
-        media: Bool = false, limit: Int = 80
+        media: Bool = false, filter: MediaFilter = .all, limit: Int = 80
     ) throws -> [Message] {
         var filters = [String]()
         var args = [String]()
@@ -203,7 +309,17 @@ final class Database: @unchecked Sendable {
             args.append(search.lowercased())
         }
         if starred { filters.append("star=1") }
-        if media { filters.append("media=1") }
+        if media {
+            if filter != .links { filters.append("media=1") }
+            switch filter {
+            case .all: break
+            case .photos: filters.append("json_extract(data,'$.kind') IN ('image','sticker')")
+            case .videos: filters.append("json_extract(data,'$.kind')='video'")
+            case .audio: filters.append("json_extract(data,'$.kind') IN ('audio','voice')")
+            case .documents: filters.append("json_extract(data,'$.kind')='document'")
+            case .links: filters.append("(instr(body,'https://') OR instr(body,'http://') OR instr(body,'www.'))")
+            }
+        }
         args.append(String(limit))
         let sql =
             "SELECT data FROM message WHERE " + filters.joined(separator: " AND ")
@@ -216,25 +332,33 @@ final class Database: @unchecked Sendable {
         return Int(rows[0][0]) ?? 0
     }
 
-    func markRead(_ chat: String) throws -> [String: [String]] {
-        let items: [Message] = try run("SELECT data FROM message WHERE chat=? AND unread=1", [chat]).map {
+    func clearUnread(_ chat: String, through: Int) throws -> Bool {
+        try run("UPDATE message SET unread=0 WHERE chat=? AND unread=1 AND time<=?", [chat, String(through)])
+        return sqlite3_changes(db) > 0
+    }
+
+    func markRead(_ chat: String, through: Int = .max) throws -> [String: [String]] {
+        let items: [Message] = try run("SELECT data FROM message WHERE chat=? AND unread=1 AND time<=?", [chat, String(through)]).map {
             try decode($0[0])
         }
-        if !items.isEmpty { try run("UPDATE message SET unread=0 WHERE chat=? AND unread=1", [chat]) }
+        if !items.isEmpty { _ = try clearUnread(chat, through: through) }
         return Dictionary(grouping: items, by: \.sender).mapValues { $0.map(\.id) }
     }
 
-    func expire(at timestamp: Int = now) throws -> Set<String> {
-        let due: [Message] = try run("SELECT data FROM message WHERE expires>0 AND expires<=?", [String(timestamp)]).map
-        { try decode($0[0]) }
-        due.forEach(discard)
-        if !due.isEmpty { try run("DELETE FROM message WHERE expires>0 AND expires<=?", [String(timestamp)]) }
-        try run("DELETE FROM deferred WHERE time<?", [String(timestamp - 86400)])
-        return Set(due.map(\.chat))
+    func nextExpiry() throws -> Int? {
+        try run("SELECT expires FROM message WHERE expires>0 ORDER BY expires LIMIT 1").first.flatMap { Int($0[0]) }
     }
 
-    private func discard(_ m: Message) {
-        guard let root, let path = m.path else { return }
+    func expire(at timestamp: Int = now) throws -> Set<String> {
+        let due = try run("SELECT chat,json_extract(data,'$.path') FROM message WHERE expires>0 AND expires<=?", [String(timestamp)])
+        for row in due where !row[1].isEmpty { discardMedia(row[1]) }
+        if !due.isEmpty { try run("DELETE FROM message WHERE expires>0 AND expires<=?", [String(timestamp)]) }
+        try run("DELETE FROM deferred WHERE time<?", [String(timestamp - 86400)])
+        return Set(due.map { $0[0] })
+    }
+
+    func discardMedia(_ path: String?) {
+        guard let root, let path else { return }
         let url = URL(fileURLWithPath: path).standardizedFileURL
         let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().path
         let media = root.appendingPathComponent("WhatsAppDevice/Media").resolvingSymlinksInPath().path

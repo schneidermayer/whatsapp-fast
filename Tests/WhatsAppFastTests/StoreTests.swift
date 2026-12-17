@@ -80,6 +80,46 @@ final class StoreTests: XCTestCase {
         XCTAssertNil(saved)
     }
 
+    @MainActor func testDisappearingMessages() async throws {
+        let store = Store(demo: true)
+        try store.start()
+        defer { store.stop() }
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<150 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTFail("No timer update")
+        }
+        try await wait { !store.thread.isEmpty }
+        let chat = try XCTUnwrap(store.selected)
+        let original = try XCTUnwrap(store.thread.first)
+        let snapshot = #"{"type":"timers","history":true,"timers":{"123@lid":604800}}"#
+        store.receive(try JSONDecoder().decode(Event.self, from: Data(snapshot.utf8)))
+        store.send(Request(type: "timer", chat: chat, timer: 86400))
+        XCTAssertEqual(store.timers, ["123@lid": 604800, chat: 86400])
+        store.send(Request(type: "forward", chat: chat, message: original))
+        store.send(Request(type: "timer", chat: chat, timer: 0))
+        store.send(Request(type: "send", chat: chat, text: "Permanent"))
+        try await wait { store.thread.last?.text == "Permanent" }
+        let forwarded = try XCTUnwrap(store.thread.last { $0.forwarded == true })
+        XCTAssertEqual(forwarded.expires, forwarded.time + 86400)
+        XCTAssertNil(store.thread.last?.expires)
+        XCTAssertNil(store.timers[chat])
+
+        let short = Message(chat: chat, sender: original.sender, text: "Temporary", expires: now + 2)
+        store.receive(Event(type: "messages", messages: [short]))
+        try await wait { store.thread.contains(short) }
+        store.quote = short
+        store.panel = .forward([short])
+        try await wait { !store.thread.contains(short) }
+        XCTAssertNil(store.quote)
+        XCTAssertNil(store.panel)
+        XCTAssertTrue(store.thread.contains(forwarded))
+        store.receive(Event(type: "connection", state: "loggedOut"))
+        XCTAssertTrue(store.timers.isEmpty)
+    }
+
     @MainActor func testGroupChatLifecycle() async throws {
         let store = Store(demo: true)
         try store.start()

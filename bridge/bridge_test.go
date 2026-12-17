@@ -204,8 +204,13 @@ func syncFixture(n int) *waHistorySync.HistorySync {
 
 func TestHistoryOrderingAndBatching(t *testing.T) {
 	var seen, batches int
+	var timer uint32
 	s := newOfflineSession(t, func(v any) {
 		e := v.(event)
+		if e["type"] == "timers" {
+			timer = e["timers"].(map[string]uint32)["123@s.whatsapp.net"]
+			return
+		}
 		rows := e["messages"].([]any)
 		if e["history"] != true || len(rows) > historyBatch {
 			t.Fatal("wrong sync batch")
@@ -223,7 +228,7 @@ func TestHistoryOrderingAndBatching(t *testing.T) {
 	if seen != historyBatch+1 || batches != 2 {
 		t.Fatalf("%d rows in %d batches", seen, batches)
 	}
-	if s.messages.context("123@s.whatsapp.net").GetExpiration() != 86400 {
+	if timer != 86400 || s.messages.context("123@s.whatsapp.net").GetExpiration() != timer {
 		t.Error("missing timer")
 	}
 }
@@ -312,7 +317,8 @@ func BenchmarkHistory1000(b *testing.B) {
 func TestHistoryUnreadCountsOnlyIncomingMessages(t *testing.T) {
 	var rows []*Message
 	s := newOfflineSession(t, func(v any) {
-		for _, raw := range v.(event)["messages"].([]any) {
+		batch, _ := v.(event)["messages"].([]any)
+		for _, raw := range batch {
 			rows = append(rows, raw.(*Message))
 		}
 	})

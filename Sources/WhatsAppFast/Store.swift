@@ -4,7 +4,7 @@ import UserNotifications
 enum SectionID: String, CaseIterable {
     case chats = "Chats"
     case updates = "Updates"
-    case groups = "Groups"
+    case communities = "Communities"
     case calls = "Calls"
     case media = "Media"
     case archived = "Archived"
@@ -14,7 +14,7 @@ enum SectionID: String, CaseIterable {
         switch self {
         case .chats: "bubble.left.and.bubble.right"
         case .updates: "circle.dashed"
-        case .groups: "person.3"
+        case .communities: "person.3"
         case .calls: "phone"
         case .media: "photo.on.rectangle"
         case .archived: "archivebox"
@@ -25,16 +25,18 @@ enum SectionID: String, CaseIterable {
 
 enum Panel: Identifiable {
     case newChat, group, settings
-    case forward(Message)
+    case forward([Message])
     case info(String)
+    case poll(String)
     case status
     var id: String {
         switch self {
         case .newChat: "chat"
         case .group: "group"
         case .settings: "settings"
-        case .forward(let m): "forward-" + m.key
+        case .forward: "forward"
         case .info(let jid): "info-" + jid
+        case .poll(let jid): "poll-" + jid
         case .status: "status"
         }
     }
@@ -44,6 +46,10 @@ struct Preferences: Codable, Equatable {
     var pinned = Set<String>()
     var archived = Set<String>()
     var muted = Set<String>()
+    var mutedUntil: [String: Int]?
+    var markedUnread: Set<String>?
+    var autoUnarchive: Bool?
+    var downloadPreviews: Bool?
     var presence = true
     var receipts = true
     var notifications = false
@@ -64,10 +70,15 @@ final class Store: ObservableObject {
     @Published var selected: String?
     @Published var thread = [Message]()
     @Published var results = [Message]()
+    @Published var mediaFilter = MediaFilter.all
+    @Published var mediaChat: String?
     @Published var typing = [String: String]()
+    @Published var timers = [String: Int]()
     @Published var pending = [String: Request]()
     @Published var failed = [String: Request]()
     @Published var prefs = Preferences()
+    @Published var archiveImport: String?
+    @Published var previewImport: String?
     @Published var quote: Message?
     @Published var edit: Message?
     @Published var jump: String?
@@ -95,7 +106,9 @@ final class Store: ObservableObject {
     private var active = false
     private var root: URL?
     var online: Bool { state == "online" }
-    var unread: Int { chats.reduce(0) { $0 + (prefs.muted.contains($1.id) ? 0 : $1.unread) } }
+    var unread: Int {
+        chats.reduce(0) { $0 + (prefs.muted.contains($1.id) || prefs.archived.contains($1.id) ? 0 : $1.unread) }
+    }
 
     init(demo: Bool) { self.demo = demo }
 
@@ -133,6 +146,7 @@ final class Store: ObservableObject {
         if demo { try seed(cache) }
         storage { db in
             _ = try db.expire()
+            let expiry = try db.nextExpiry()
             let drafts: [String: String] = try db.load("drafts") ?? [:]
             let people: [String: Contact] = try db.load("contacts") ?? [:]
             let prefs: Preferences = try db.load("prefs") ?? Preferences()
@@ -147,6 +161,7 @@ final class Store: ObservableObject {
                 store.calls = calls
                 store.user = user
                 store.statuses = statuses
+                store.scheduleExpiry(expiry)
                 store.merge(chats, changed: [])
                 if store.demo {
                     store.state = "online"
@@ -155,9 +170,6 @@ final class Store: ObservableObject {
                     store.connect()
                 }
             }
-        }
-        expiryTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.expire() }
         }
     }
 
@@ -180,7 +192,7 @@ final class Store: ObservableObject {
     }
 
     func reconnect() {
-        failed.merge(pending) { _, new in new }
+        failed.merge(pending.filter { $0.value.kind != "preview" }) { _, new in new }
         pending.removeAll()
         state = "connecting"
         if bridge == nil { connect() } else { bridge?.send(Request(type: "reconnect")) }
@@ -257,20 +269,28 @@ final class Store: ObservableObject {
             if pinned.contains(a.id) != pinned.contains(b.id) { return pinned.contains(a.id) }
             return a.message.time == b.message.time ? a.id < b.id : a.message.time > b.message.time
         }
-        if !demo { NSApp.dockTile.badgeLabel = unread == 0 ? nil : String(unread) }
+        updateBadge()
+    }
+
+    private func updateBadge() {
+        guard !demo else { return }
+        let count = unread
+        NSApp.dockTile.badgeLabel = count == 0 ? nil : String(count)
     }
 
     func sectionChanged() {
-        if [.chats, .groups, .archived, .media, .starred].contains(section), let selected {
+        if [.chats, .communities, .archived, .media, .starred].contains(section), let selected {
             read(selected)
         } else {
             stopTyping()
         }
     }
 
-    func preferencesChanged() {
+    func preferencesChanged(from old: Preferences) {
+        guard old.presence != prefs.presence || old.receipts != prefs.receipts ||
+            old.notifications != prefs.notifications || old.downloadPreviews != prefs.downloadPreviews else { return }
         save("prefs", prefs)
-        sortChats()
+        guard old.presence != prefs.presence else { return }
         if !prefs.presence { stopTyping() }
         if online { bridge?.send(Request(type: "presence", active: active && prefs.presence)) }
     }
@@ -279,7 +299,7 @@ final class Store: ObservableObject {
         active = value
         if !value { stopTyping() }
         if online { bridge?.send(Request(type: "presence", active: value && prefs.presence)) }
-        if value, let selected, section == .chats || section == .groups || section == .archived { read(selected) }
+        if value, let selected, section == .chats || section == .communities || section == .archived { read(selected) }
     }
 
     func name(_ jid: String) -> String {
@@ -297,7 +317,7 @@ final class Store: ObservableObject {
 
     func open(_ jid: String, at target: Message? = nil) {
         panel = nil
-        if section != .groups || !jid.hasSuffix("@g.us") { section = prefs.archived.contains(jid) ? .archived : .chats }
+        if section != .communities || contacts[jid]?.community == nil { section = prefs.archived.contains(jid) ? .archived : .chats }
         stopTyping()
         if selected != jid {
             flushDrafts()
@@ -346,23 +366,57 @@ final class Store: ObservableObject {
         }
     }
 
+    func browseMedia(in chat: String? = nil) {
+        panel = nil
+        mediaFilter = .all
+        mediaChat = chat
+        section = .media
+        query = ""
+        search()
+    }
+
     func search() {
         let tab = section
         let term = query
+        let scope = tab == .media ? mediaChat : nil
+        let filter = mediaFilter
         guard tab == .media || tab == .starred || !term.isEmpty else {
             results = []
             return
         }
         storage { db in
-            let rows = try db.list(search: term, starred: tab == .starred, media: tab == .media, limit: 200)
-            return { s in if s.query == term, s.section == tab { s.results = rows } }
+            let rows = try db.list(chat: scope, search: term, starred: tab == .starred,
+                                   media: tab == .media, filter: filter, limit: 200)
+            return { s in
+                guard s.query == term, s.section == tab,
+                    tab != .media || (s.mediaChat == scope && s.mediaFilter == filter) else { return }
+                s.results = rows
+            }
         }
+    }
+
+    func hasUnread(_ id: String) -> Bool {
+        (summaries[id]?.unread ?? 0) > 0 || prefs.markedUnread?.contains(id) == true
+    }
+
+    func markRead(_ id: String, _ read: Bool) {
+        guard let last = summaries[id]?.message.time else { return }
+        if read && online { readMessages(id, through: last) }
+        send(Request(type: "markRead", chat: id, active: read, time: last))
     }
 
     private func read(_ chat: String) {
         guard active && online else { return }
+        if prefs.markedUnread?.contains(chat) == true {
+            markRead(chat, true)
+        } else {
+            readMessages(chat)
+        }
+    }
+
+    private func readMessages(_ chat: String, through: Int = .max) {
         storage { db in
-            let grouped = try db.markRead(chat)
+            let grouped = try db.markRead(chat, through: through)
             return { s in
                 guard !grouped.isEmpty else { return }
                 s.refresh([chat])
@@ -374,12 +428,36 @@ final class Store: ObservableObject {
         }
     }
 
+    // Wake at the next deadline, or daily to prune unmatched edits and reactions.
+    private func scheduleExpiry(_ seconds: Int?) {
+        let mute = prefs.mutedUntil?.values.min() ?? .max
+        let date = Date(timeIntervalSince1970: Double(min(seconds ?? .max, mute, now + 86400)))
+        if let expiryTimer, expiryTimer.isValid, expiryTimer.fireDate <= date { return }
+        expiryTimer?.invalidate()
+        let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.expire() }
+        }
+        expiryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     private func expire() {
+        if let mutes = prefs.mutedUntil {
+            let expired = mutes.compactMap { $1 <= now ? ChatSetting(chat: $0, mutedUntil: 0) : nil }
+            if !expired.isEmpty { applySettings(expired) }
+        }
         storage { db in
             let changed = try db.expire()
+            let next = try db.nextExpiry()
             return { s in
+                s.scheduleExpiry(next)
                 if let quote = s.quote, (quote.expires ?? .max) <= now { s.quote = nil }
                 if let edit = s.edit, (edit.expires ?? .max) <= now { s.edit = nil }
+                if case .forward(let items) = s.panel, items.contains(where: { ($0.expires ?? .max) <= now }) {
+                    s.panel = nil
+                    s.error = "A selected message has disappeared."
+                }
+                for (id, r) in s.failed where (r.message?.expires ?? .max) <= now { s.failed[id] = nil }
                 if !changed.isEmpty { s.refresh(changed) }
             }
         }
@@ -412,7 +490,9 @@ final class Store: ObservableObject {
         storage { db in
             let added = try db.ingest(items, unread: !history)
             let changed = Set(items.map(\.chat))
+            let next = added.lazy.compactMap(\.expires).min()
             return { s in
+                if let next { s.scheduleExpiry(next) }
                 s.refresh(changed)
                 let unknown = added.filter { !$0.mine && !$0.name.isEmpty && s.contacts[$0.sender] == nil }
                 if !unknown.isEmpty {
@@ -422,12 +502,18 @@ final class Store: ObservableObject {
                     s.scheduleMetadata()
                 }
                 guard !history else { return }
-                if let id = s.selected, changed.contains(id), [.chats, .groups, .archived].contains(s.section) {
+                if s.prefs.autoUnarchive == true {
+                    let moved = added.compactMap { m in
+                        s.prefs.archived.contains(m.chat) && !m.mine ? ChatSetting(chat: m.chat, archived: false) : nil
+                    }
+                    if !moved.isEmpty { s.applySettings(moved) }
+                }
+                if let id = s.selected, changed.contains(id), [.chats, .communities, .archived].contains(s.section) {
                     s.read(id)
                 }
                 for m in added where !m.mine && m.chat != statusID {
                     s.typing[m.chat] = nil
-                    if !s.active || m.chat != s.selected || ![.chats, .groups, .archived].contains(s.section) {
+                    if !s.active || m.chat != s.selected || ![.chats, .communities, .archived].contains(s.section) {
                         s.notify(m.chat, body: "New message")
                     }
                 }
@@ -436,7 +522,8 @@ final class Store: ObservableObject {
     }
 
     private func notify(_ chat: String, body: String) {
-        guard prefs.notifications, !demo, !prefs.muted.contains(chat), Bundle.main.bundleIdentifier != nil else {
+        guard prefs.notifications, !demo, !prefs.muted.contains(chat), !prefs.archived.contains(chat),
+            Bundle.main.bundleIdentifier != nil else {
             return
         }
         let content = UNMutableNotificationContent()
@@ -477,14 +564,18 @@ final class Store: ObservableObject {
                 statuses = []
                 thread = []
                 results = []
+                mediaChat = nil
                 drafts = [:]
                 draftsChanged = false
                 prefs = Preferences()
+                archiveImport = nil
+                previewImport = nil
                 pending = [:]
                 failed = [:]
                 requested = []
                 avatarURLs = [:]
                 typing = [:]
+                timers = [:]
                 query = ""
                 chatQuery = ""
                 quote = nil
@@ -495,7 +586,7 @@ final class Store: ObservableObject {
             bridge = nil
             state = "offline"
             pairingText = "The linked device stopped."
-            failed.merge(pending) { _, new in new }
+            failed.merge(pending.filter { $0.value.kind != "preview" }) { _, new in new }
             pending.removeAll()
         case "contacts":
             var people = contacts
@@ -503,13 +594,44 @@ final class Store: ObservableObject {
                 if contact.members == nil {
                     contact.members = people[contact.id]?.members
                     contact.admins = people[contact.id]?.admins
+                    contact.community = people[contact.id]?.community
                 }
                 if contact.name.isEmpty { contact.name = people[contact.id]?.name ?? "" }
                 people[contact.id] = contact
             }
             contacts = people
             scheduleMetadata()
+        case "timers":
+            guard let updates = e.timers else { return }
+            if e.history == true {
+                timers = updates
+            } else {
+                for (id, seconds) in updates { timers[id] = seconds > 0 ? seconds : nil }
+            }
         case "messages": ingest(e.messages ?? [], history: e.history == true)
+        case "settings": applySettings(e.settings ?? [])
+        case "autoUnarchive":
+            guard let active = e.active, prefs.autoUnarchive != active else { return }
+            prefs.autoUnarchive = active
+            save("prefs", prefs)
+        case "markRead":
+            guard let read = e.active, let through = e.time, through > 0 else { return }
+            applySettings([ChatSetting(chat: chat, markedUnread: !read)])
+            if read {
+                storage { db in
+                    let changed = try db.clearUnread(chat, through: through)
+                    return { if changed { $0.refresh([chat]) } }
+                }
+            }
+        case "star":
+            guard let id = e.id, let starred = e.active else { return }
+            storage { db in
+                guard var current = try db.message(chat, id), current.kind != "delete",
+                    (current.starred == true) != starred else { return { _ in } }
+                current.starred = starred
+                try db.update(current)
+                return { $0.refresh([chat]) }
+            }
         case "avatar":
             if let path = e.path, !path.isEmpty {
                 avatarURLs[chat] = URL(fileURLWithPath: path)
@@ -521,7 +643,10 @@ final class Store: ObservableObject {
             if let key = e.request { pending[key] = nil }
             storage { db in
                 for id in e.ids ?? [e.id ?? ""] {
-                    guard var m = try db.message(chat, id) else { continue }
+                    guard var m = try db.message(chat, id), m.kind != "delete", (m.expires ?? .max) > now else {
+                        if e.type == "media" { db.discardMedia(e.path) }
+                        continue
+                    }
                     if e.type == "media" { m.path = e.path } else if m.receipt != "read" { m.receipt = e.state }
                     try db.update(m)
                 }
@@ -551,16 +676,16 @@ final class Store: ObservableObject {
         case "error", "ack":
             let key = e.request ?? ""
             let operation = pending.removeValue(forKey: key)
+            if operation?.kind == "preview" { return }
             if e.type == "error" {
                 error = e.text ?? "The operation failed."
-                if let operation { failed[key] = operation }
+                if let operation, (operation.message?.expires ?? .max) > now { failed[key] = operation }
             } else if operation?.type == "createGroup", !chat.isEmpty {
                 open(chat)
             } else if operation?.type == "groupAction", operation?.kind == "leave", let id = operation?.chat {
                 contacts[id]?.members = []
                 contacts[id]?.admins = []
-                prefs.archived.insert(id)
-                preferencesChanged()
+                applySettings([ChatSetting(chat: id, archived: true)])
                 scheduleMetadata()
                 if selected == id { selected = nil }
             }
@@ -569,13 +694,105 @@ final class Store: ObservableObject {
     }
 
     func star(_ m: Message) {
+        send(Request(type: "star", chat: m.chat, message: m, active: m.starred != true))
+    }
+
+    func archive(_ id: String, _ active: Bool) {
+        send(Request(type: "archive", chat: id, active: active, time: summaries[id]?.message.time))
+    }
+
+    func pin(_ id: String, _ active: Bool) {
+        send(Request(type: "pin", chat: id, active: active))
+    }
+
+    func mute(_ id: String, until: Int) {
+        send(Request(type: "mute", chat: id, active: until != 0, time: until))
+    }
+
+    private static let officialDatabase = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+        "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite")
+
+    func importPreviews() {
+        guard !demo, !user.isEmpty else { return }
+        let file = Self.officialDatabase
+        previewImport = "Checking matching photos and videos…"
         storage { db in
-            if var current = try db.message(m.chat, m.id) {
-                current.starred = !(current.starred ?? false)
-                try db.update(current)
+            do {
+                let result = try db.importPreviews(from: file)
+                return { store in
+                    if !result.chats.isEmpty { store.refresh(result.chats) }
+                    store.previewImport = "Added \(result.count) previews on this Mac."
+                }
+            } catch {
+                return { $0.previewImport = error.localizedDescription }
             }
-            return { $0.refresh([m.chat]) }
         }
+    }
+
+    func importArchivedChats() {
+        guard !demo, !user.isEmpty else { return }
+        let file = Self.officialDatabase
+        archiveImport = "Checking matching chats…"
+        storage { db in
+            do {
+                let ids = try db.archivedChats(from: file)
+                return { store in
+                    let added = ids.subtracting(store.prefs.archived)
+                    store.applySettings(added.map { ChatSetting(chat: $0, archived: true) })
+                    store.archiveImport = "Archived \(added.count) more chats on this Mac."
+                }
+            } catch {
+                return { $0.archiveImport = error.localizedDescription }
+            }
+        }
+    }
+
+    private func applySettings(_ rows: [ChatSetting]) {
+        var updated = prefs
+        for item in rows {
+            let id = item.chat
+            if let marked = item.markedUnread {
+                if marked {
+                    if updated.markedUnread == nil { updated.markedUnread = [] }
+                    updated.markedUnread?.insert(id)
+                } else {
+                    updated.markedUnread?.remove(id)
+                }
+            }
+            if let archived = item.archived {
+                if archived { updated.archived.insert(id) } else { updated.archived.remove(id) }
+            }
+            if updated.archived.contains(id) || item.pinned == false {
+                updated.pinned.remove(id)
+            } else if item.pinned == true {
+                updated.pinned.insert(id)
+            }
+            if let until = item.mutedUntil {
+                if until < 0 || until > now { updated.muted.insert(id) } else { updated.muted.remove(id) }
+                if until > now {
+                    if updated.mutedUntil == nil { updated.mutedUntil = [:] }
+                    updated.mutedUntil?[id] = until
+                } else {
+                    updated.mutedUntil?[id] = nil
+                }
+            }
+        }
+        guard updated != prefs else { return }
+        if let id = selected, section == .chats || section == .archived,
+            updated.archived.contains(id) != prefs.archived.contains(id)
+                || (updated.markedUnread?.contains(id) == true && prefs.markedUnread?.contains(id) != true) {
+            stopTyping()
+            flushDrafts()
+            selected = nil
+            thread = []
+            edit = nil
+            quote = nil
+        }
+        let reorder = updated.pinned != prefs.pinned
+        prefs = updated
+        save("prefs", prefs)
+        if reorder { sortChats() } else { updateBadge() }
+        if let next = prefs.mutedUntil?.values.min() { scheduleExpiry(next) }
     }
 
     func rejectCall(_ record: CallRecord) {
@@ -606,11 +823,11 @@ final class Store: ObservableObject {
         let folder = root?.appendingPathComponent("WhatsAppDevice/Media") ?? FileManager.default.temporaryDirectory
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return folder.appendingPathComponent("Recording-\(UUID().uuidString).m4a")
+        return folder.appendingPathComponent("Recording-\(UUID().uuidString).caf")
     }
 
     func send(_ r: Request) {
-        stopTyping()
+        if r.type != "download" { stopTyping() }
         if demo {
             simulate(r)
             return

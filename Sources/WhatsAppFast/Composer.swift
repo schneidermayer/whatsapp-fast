@@ -1,72 +1,12 @@
 import AVFoundation
-import QuickLook
 import SwiftUI
-import UniformTypeIdentifiers
-
-struct MediaView: View {
-    @ObservedObject var store: Store
-    let message: Message
-    @State private var preview: URL?
-    @State private var thumbnail: NSImage?
-    var body: some View {
-        let local = message.path.map { URL(fileURLWithPath: $0) }
-        Button {
-            if let local, FileManager.default.fileExists(atPath: local.path) {
-                preview = local
-            } else {
-                store.send(Request(type: "download", chat: message.chat, message: message))
-            }
-        } label: {
-            if let thumbnail {
-                Image(nsImage: thumbnail).resizable().scaledToFit().frame(maxWidth: 240, maxHeight: 210).clipShape(
-                    RoundedRectangle(cornerRadius: 7))
-            } else {
-                Label(
-                    message.filename?.isEmpty == false ? message.filename! : message.kind.capitalized,
-                    systemImage: local == nil ? "arrow.down.circle" : "doc.text.magnifyingglass"
-                )
-                .lineLimit(2).padding(6)
-            }
-        }.buttonStyle(.plain)
-            .contextMenu {
-                if let local {
-                    Button("Save As…") {
-                        let panel = NSSavePanel()
-                        panel.nameFieldStringValue =
-                            message.filename?.isEmpty == false ? message.filename! : local.lastPathComponent
-                        if panel.runModal() == .OK, let url = panel.url {
-                            do { try FileManager.default.copyItem(at: local, to: url) } catch {
-                                store.error = error.localizedDescription
-                            }
-                        }
-                    }
-                }
-            }
-            .quickLookPreview($preview)
-            .task(id: local) {
-                thumbnail = nil
-                guard let local, ["sticker", "image"].contains(message.kind) else { return }
-                let cg = await Task.detached(priority: .utility) { () -> CGImage? in
-                    guard let src = CGImageSourceCreateWithURL(local as CFURL, nil) else { return nil }
-                    return CGImageSourceCreateThumbnailAtIndex(
-                        src, 0,
-                        [
-                            kCGImageSourceCreateThumbnailFromImageAlways: true,
-                            kCGImageSourceThumbnailMaxPixelSize: 480,
-                            kCGImageSourceCreateThumbnailWithTransform: true,
-                        ] as CFDictionary)
-                }.value
-                if !Task.isCancelled, let cg { thumbnail = NSImage(cgImage: cg, size: .zero) }
-            }
-    }
-}
 
 enum Composition {
     static func kind(_ url: URL?) -> String {
         guard let url else { return "text" }
         switch url.pathExtension.lowercased() {
-        case "jpg", "jpeg", "png": return "image"
-        case "mp4", "3gp": return "video"
+        case "jpg", "jpeg", "png", "heic", "webp": return "image"
+        case "mp4", "3gp", "mov": return "video"
         case "aac", "mp3", "m4a", "ogg", "opus": return "audio"
         default: return "document"
         }
@@ -109,7 +49,9 @@ struct Composer: View {
     @State private var draft = ""
     @State private var file: URL?
     @State private var aliases = [String: String]()
-    @State private var recording: URL?
+    @State private var recording: VoiceNote?
+    @State private var finishing: URL?
+    @State private var peaks = [UInt8]()
     @State private var recorder: AVAudioRecorder?
     @FocusState private var focus: Bool
 
@@ -118,6 +60,7 @@ struct Composer: View {
             if let m = store.edit ?? store.quote {
                 HStack {
                     Capsule().fill(Color.jade).frame(width: 3)
+                    if m.media { Thumbnail(message: m, size: 40).id(m.key) }
                     VStack(alignment: .leading) {
                         Text(store.edit != nil ? "Edit message" : store.name(m.sender)).bold().foregroundStyle(
                             Color.jade)
@@ -133,7 +76,21 @@ struct Composer: View {
             }
             if let file {
                 HStack {
-                    Label(file.lastPathComponent, systemImage: "paperclip").lineLimit(1)
+                    if let recording {
+                        AudioControls(
+                            url: file, voice: true, waveform: recording.waveform, seconds: recording.seconds,
+                            downloading: false
+                        ) {
+                            if !Playback.shared.toggle(file) { store.error = "Unable to play the recording." }
+                        }
+                    } else {
+                        Thumbnail(
+                            message: Message(
+                                chat: chat, sender: store.user, kind: Composition.kind(file),
+                                path: file.path), size: 60
+                        ).id(file)
+                        Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                    }
                     Spacer()
                     Button {
                         clearFile()
@@ -165,21 +122,29 @@ struct Composer: View {
                 } label: {
                     Image(systemName: "plus").font(.system(size: 20))
                 }
-                .disabled(store.edit != nil || recorder != nil).help("Attach a photo or file").keyboardShortcut("u")
+                .disabled(store.edit != nil || recorder != nil || finishing != nil).help("Attach a photo or file")
+                .keyboardShortcut("u")
                 if let recorder {
-                    Label("Recording audio", systemImage: "waveform").foregroundStyle(.red)
-                    Spacer()
-                    Button("Cancel") {
-                        recorder.stop()
-                        recorder.deleteRecording()
-                        self.recorder = nil
-                    }
+                    Label(Message.duration(Int(recorder.currentTime)), systemImage: "mic.fill")
+                        .foregroundStyle(.red).monospacedDigit()
+                        .task {
+                            while !Task.isCancelled {
+                                recorder.updateMeters()
+                                peaks.append(UInt8(max(0, min(100, 100 + 2 * recorder.averagePower(forChannel: 0)))))
+                                try? await Task.sleep(for: .milliseconds(100))
+                            }
+                        }
+                    ProgressView(value: Double(peaks.last ?? 0), total: 100).tint(.jade)
+                    Button("Cancel", action: clearFile)
                     Button("Stop") {
                         recorder.stop()
-                        file = recorder.url
-                        recording = file
+                        finishing = recorder.url
                         self.recorder = nil
                     }
+                } else if finishing != nil {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing voice message…")
+                    Spacer()
                 } else {
                     HStack {
                         TextField("Type a message", text: Binding(get: { draft }, set: updateDraft), axis: .vertical)
@@ -209,14 +174,16 @@ struct Composer: View {
                         } label: {
                             Image(systemName: "mic").font(.system(size: 18))
                         }
-                        .disabled(store.edit != nil).help("Record audio")
+                        .disabled(store.edit != nil).help("Record voice message")
                     }
                 }
             }.frame(minHeight: 38)
         }
         .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 8)
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first, url.isFileURL, store.edit == nil else { return false }
+            guard let url = urls.first, url.isFileURL, store.edit == nil, recorder == nil, finishing == nil else {
+                return false
+            }
             clearFile()
             file = url
             return true
@@ -225,11 +192,32 @@ struct Composer: View {
             draft = store.drafts[chat] ?? ""
             focus = true
         }
-        .onDisappear {
-            recorder?.stop()
-            recorder?.deleteRecording()
-            recorder = nil
+        .onDisappear(perform: clearFile)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             clearFile()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            if (event.object as? NSWindow)?.delegate is AppDelegate, recorder != nil { clearFile() }
+        }
+        .task(id: finishing) {
+            guard let source = finishing else { return }
+            defer {
+                try? FileManager.default.removeItem(at: source)
+                if finishing == source { finishing = nil }
+            }
+            do {
+                let note = try await VoiceNote.finish(source, peaks: peaks)
+                guard !Task.isCancelled, store.selected == chat, finishing == source else {
+                    try? FileManager.default.removeItem(at: note.url)
+                    return
+                }
+                recording = note
+                file = note.url
+                peaks = []
+                focus = true
+            } catch {
+                if !Task.isCancelled { store.error = error.localizedDescription }
+            }
         }
         .onChange(of: store.quote) { if store.quote != nil { focus = true } }
         .onChange(of: store.edit) {
@@ -275,8 +263,10 @@ struct Composer: View {
             let (text, ids) = Composition.encode(draft, names: aliases)
             store.send(
                 Request(
-                    type: "send", chat: chat, text: text, path: file?.path, kind: Composition.kind(file),
-                    mentions: ids, message: store.quote))
+                    type: "send", chat: chat, text: text, path: file?.path,
+                    kind: recording == nil ? Composition.kind(file) : "voice",
+                    seconds: recording?.seconds, waveform: recording?.waveform, mentions: ids, message: store.quote))
+            if let recording { Playback.shared.stop(recording.url) }
             updateDraft("")
             aliases = [:]
             file = nil
@@ -286,7 +276,16 @@ struct Composer: View {
         focus = true
     }
     private func clearFile() {
-        if let recording { try? FileManager.default.removeItem(at: recording) }
+        recorder?.stop()
+        recorder?.deleteRecording()
+        recorder = nil
+        peaks = []
+        if let finishing { try? FileManager.default.removeItem(at: finishing) }
+        finishing = nil
+        if let recording {
+            Playback.shared.stop(recording.url)
+            try? FileManager.default.removeItem(at: recording.url)
+        }
         recording = nil
         file = nil
     }
@@ -309,16 +308,18 @@ struct Composer: View {
                 store.error = "Allow microphone access in System Settings to record audio."
                 return
             }
-            guard store.selected == chat else { return }
+            guard store.selected == chat, store.edit == nil, recorder == nil, finishing == nil, !canSend,
+                NSApp.keyWindow?.isVisible == true
+            else { return }
             do {
                 let url = try store.recordingURL()
-                let audio = try AVAudioRecorder(
-                    url: url,
-                    settings: [
-                        AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1,
-                        AVEncoderBitRateKey: 64000,
-                    ])
-                guard audio.record() else { throw CacheFailure("The microphone could not start.") }
+                let audio = try AVAudioRecorder(url: url, settings: VoiceNote.settings)
+                audio.isMeteringEnabled = true
+                guard audio.record() else {
+                    audio.deleteRecording()
+                    throw CacheFailure("The microphone could not start.")
+                }
+                peaks = []
                 recorder = audio
             } catch { store.error = error.localizedDescription }
         }

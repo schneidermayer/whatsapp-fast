@@ -273,7 +273,7 @@ func TestDisappearingTimerSurvivesRestartAndOldSync(t *testing.T) {
 	s, _ := messagesForTest(t)
 	s.setTimer(groupJID, 86400, 5000)
 	s.setTimer(groupJID, 0, 4999)
-	s.close()
+	s.saveTimers()
 	loaded, err := newMessageService(s.client, filepath.Dir(s.timerPath), s.emit)
 	if err != nil {
 		t.Fatal(err)
@@ -473,8 +473,8 @@ func TestBridgeMessageContractAndPreviews(t *testing.T) {
 		wire          *waE2E.Message
 		kind, preview string
 	}{
-		{&waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: new("River")}}, "unsupported", "Contact · River"},
-		{&waE2E.Message{LocationMessage: &waE2E.LocationMessage{Name: new("Lakeside")}}, "unsupported", "Location · Lakeside"},
+		{&waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: new("River")}}, "contact", "Contact · River"},
+		{&waE2E.Message{LocationMessage: &waE2E.LocationMessage{Name: new("Lakeside")}}, "location", "Location · Lakeside"},
 		{&waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{Name: new("Dinner?")}}, "unsupported", "Poll · Dinner?"},
 		{&waE2E.Message{PtvMessage: &waE2E.VideoMessage{Caption: new("Circle")}}, "video", "Circle"},
 		{&waE2E.Message{StickerMessage: &waE2E.StickerMessage{}}, "sticker", "sticker"},

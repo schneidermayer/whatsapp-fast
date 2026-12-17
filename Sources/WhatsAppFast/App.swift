@@ -1,6 +1,10 @@
 import SwiftUI
 import UserNotifications
 
+extension Notification.Name {
+    static let searchChats = Notification.Name("searchChats")
+}
+
 @main
 struct Launcher {
     @MainActor static func main() {
@@ -74,6 +78,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         showWindow()
         store.panel = .newChat
     }
+    @objc func newGroup() {
+        showWindow()
+        store.panel = .group
+    }
+    @objc func searchChats() {
+        showWindow()
+        store.section = .chats
+        store.search()
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .searchChats, object: nil) }
+    }
+    @objc func chatInfo() {
+        if let id = store.selected { store.panel = .info(id) }
+    }
+    @objc func toggleArchive() {
+        guard let id = store.selected, store.panel == nil, store.online,
+            store.section != .calls, store.section != .updates else { return }
+        store.archive(id, !store.prefs.archived.contains(id))
+    }
     @objc func findChat() {
         showWindow()
         store.find.toggle()
@@ -97,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             keyEquivalent: "q")
         let file = menu("File")
         file.addItem(withTitle: "New Chat…", action: #selector(newChat), keyEquivalent: "n").target = self
+        file.addItem(withTitle: "New Group…", action: #selector(newGroup), keyEquivalent: "N").target = self
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = menu("Edit")
         for (title, key, action) in [
@@ -105,7 +128,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         ] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
         }
-        edit.addItem(withTitle: "Find in Chat", action: #selector(findChat), keyEquivalent: "f").target = self
+        edit.addItem(withTitle: "Search Chats", action: #selector(searchChats), keyEquivalent: "f").target = self
+        let find = edit.addItem(withTitle: "Find in Chat", action: #selector(findChat), keyEquivalent: "f")
+        find.keyEquivalentModifierMask = [.option, .command]
+        find.target = self
+        let chat = menu("Chat")
+        chat.addItem(withTitle: "Chat Info", action: #selector(chatInfo), keyEquivalent: "I").target = self
+        chat.addItem(withTitle: "Archive or Unarchive", action: #selector(toggleArchive), keyEquivalent: "E").target = self
         let windows = menu("Window")
         windows.addItem(withTitle: "Show Chats", action: #selector(showWindow), keyEquivalent: "0").target = self
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")

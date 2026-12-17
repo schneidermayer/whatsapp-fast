@@ -35,16 +35,19 @@ The QR handshake and reconnect have been tested against WhatsApp. Messaging, gro
 
 ## Performance
 
-Measured side-by-side on an Apple M3 Max (macOS 27.2.1), full app process tree at idle (`footprint` physical memory including `wa-bridge`, `ps` CPU median over 8 s, launch-to-first-window via `CGWindowListCopyWindowInfo`, and `du -sk` on app bundles):
+Measured side-by-side on an Apple M3 Max (macOS 27.2.1), full app process tree at idle and during a 10 s UI reflow stress test (120 continuous window resize steps via `./scripts/stress-benchmark.py`):
 
 | Metric | whatsapp-fast | WhatsApp 27.1.19 | Difference |
 | --- | --- | --- | --- |
 | Memory footprint (idle) | **58.0 MiB** (2 processes) | 193.0 MiB (1 process) | **69.9% less** |
-| CPU / GPU (idle) | **0.0% CPU · 0 ms GPU** | 0.0% CPU · 0 ms GPU | Native SwiftUI/AppKit + Go helper |
+| Memory peak (10 s stress) | **66.0 MiB** | 201.0 MiB | **67.2% less** |
+| CPU (idle / 10 s stress) | **0.0% / 17.1%** (peak 23.8%) | 0.0% / 33.9% (peak 43.9%) | **2.0× less stress CPU** |
+| Resize latency (median / p95) | **3.77 ms / 6.63 ms** | 20.23 ms / 27.40 ms | **5.4× faster reflow** |
+| Direct Metal GPU (idle / stress) | **0 ms / 0 ms** | 0 ms / 0 ms | WindowServer compositing only |
 | Startup (launch → window) | **413 ms** | 7,133 ms | **17.3× faster** |
 | Disk space (app bundle) | **18.8 MiB** | 927.6 MiB | **98.0% less** |
 
-![whatsapp-fast vs WhatsApp footprint, startup, and disk usage](docs/assets/performance.svg)
+![whatsapp-fast vs WhatsApp idle and stress footprint, startup, and disk usage](docs/assets/performance.svg)
 
 Local SQLite benchmark (`make benchmark`, 10,000 rows inserted in 78 ms): median **0.39 ms** to load 80 messages and **2.85 ms** to search 50 hits across 100 warm runs.
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,38 @@ func attachmentFor(m *waE2E.Message) attachment {
 		return m.StickerMessage
 	}
 	return nil
+}
+
+// Embedded previews live only on the local message, outside the reference
+// used to build forwards and replies. View-once frames never reach this path.
+func (m *Message) previewMedia(msg *waE2E.Message) {
+	var data []byte
+	switch m.Kind {
+	case "image":
+		data = msg.ImageMessage.GetJPEGThumbnail()
+	case "video":
+		video := msg.VideoMessage
+		if video == nil {
+			video = msg.PtvMessage
+		}
+		m.Seconds = video.GetSeconds()
+		data = video.GetJPEGThumbnail()
+	case "sticker":
+		data = msg.StickerMessage.GetPngThumbnail()
+	case "document":
+		data = msg.DocumentMessage.GetJPEGThumbnail()
+	case "voice", "audio":
+		m.Seconds = msg.AudioMessage.GetSeconds()
+		if wave := msg.AudioMessage.GetWaveform(); len(wave) <= 128 {
+			m.Waveform = wave
+		}
+	}
+	if len(data) == 0 || len(data) > 24<<10 {
+		return
+	}
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width <= 1024 && cfg.Height <= 1024 {
+		m.Thumbnail = data
+	}
 }
 
 func mediaReference(m *waE2E.Message, kind string) string {
@@ -188,6 +221,12 @@ func (s *messageService) upload(ctx context.Context, r Request, ci *waE2E.Contex
 	if msg.VideoMessage != nil {
 		msg.VideoMessage.StreamingSidecar = up.StreamingSidecar
 	}
+	if r.Kind == "voice" {
+		msg.AudioMessage.Seconds = &r.Seconds
+		if len(r.Waveform) <= 128 {
+			msg.AudioMessage.Waveform = r.Waveform
+		}
+	}
 	if r.Kind == "document" && r.Text != "" {
 		msg = &waE2E.Message{DocumentWithCaptionMessage: &waE2E.FutureProofMessage{Message: msg}}
 	}
@@ -231,6 +270,19 @@ func cacheExtension(mimeType string) string {
 	return ".bin"
 }
 
+const maxPreviewSize = 512 << 10
+
+// Bound automatic downloads even if the declared length is incorrect.
+type previewFile struct{ whatsmeow.File }
+
+func (f previewFile) Write(p []byte) (int, error) {
+	offset, err := f.Seek(0, io.SeekCurrent)
+	if err != nil || offset+int64(len(p)) > maxPreviewSize+26 { // AES padding and MAC
+		return 0, errors.New("Photo preview is too large")
+	}
+	return f.File.Write(p)
+}
+
 func (s *messageService) download(ctx context.Context, r Request) error {
 	m := r.Message
 	msg, err := m.attachment(nil)
@@ -238,11 +290,22 @@ func (s *messageService) download(ctx context.Context, r Request) error {
 		return err
 	}
 	a := attachmentFor(msg)
+	auto := r.Kind == "preview"
+	if auto && (m.Expires != 0 || m.Kind != "image" && m.Kind != "sticker" || a.GetFileLength() == 0 || a.GetFileLength() > maxPreviewSize) {
+		return errors.New("Open the attachment to download it")
+	}
 	file, err := os.CreateTemp(s.mediaDir, "attachment-*"+cacheExtension(a.GetMimetype()))
 	if err != nil {
 		return errors.New("Could not create an attachment file")
 	}
-	err = s.transport.DownloadToFile(ctx, a, file)
+	var dst whatsmeow.File = file
+	if auto {
+		dst = previewFile{file}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+	}
+	err = s.transport.DownloadToFile(ctx, a, dst)
 	closeErr := file.Close()
 	if err != nil || closeErr != nil || ctx.Err() != nil || m.expired() {
 		os.Remove(file.Name())

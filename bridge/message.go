@@ -18,26 +18,34 @@ import (
 )
 
 type Message struct {
-	ID             string            `json:"id"`
-	Chat           string            `json:"chat"`
-	Sender         string            `json:"sender"`
-	Name           string            `json:"name"`
-	Mine           bool              `json:"mine"`
-	Unread         bool              `json:"unread,omitempty"`
-	Time           int64             `json:"time"`
-	Kind           string            `json:"kind"`
-	Text           string            `json:"text"`
-	Target         string            `json:"target,omitempty"`
-	Quote          string            `json:"quote,omitempty"`
-	QuoteText      string            `json:"quoteText,omitempty"`
-	QuoteName      string            `json:"quoteName,omitempty"`
-	Forwarded      bool              `json:"forwarded,omitempty"`
-	Mentions       []string          `json:"mentions,omitempty"`
-	MentionAliases map[string]string `json:"mentionAliases,omitempty"`
-	Filename       string            `json:"filename,omitempty"`
-	Path           string            `json:"path,omitempty"`
-	Ref            string            `json:"ref,omitempty"`
-	Expires        int64             `json:"expires,omitempty"`
+	Poll            *Poll             `json:"poll,omitempty"`
+	Vote            *Ballot           `json:"vote,omitempty"`
+	Card            *card             `json:"card,omitempty"`
+	ForwardingScore uint32            `json:"forwardingScore,omitempty"`
+	ID              string            `json:"id"`
+	Chat            string            `json:"chat"`
+	Sender          string            `json:"sender"`
+	Name            string            `json:"name"`
+	Mine            bool              `json:"mine"`
+	Unread          bool              `json:"unread,omitempty"`
+	Starred         bool              `json:"starred,omitempty"`
+	Time            int64             `json:"time"`
+	Kind            string            `json:"kind"`
+	Text            string            `json:"text"`
+	Target          string            `json:"target,omitempty"`
+	Quote           string            `json:"quote,omitempty"`
+	QuoteText       string            `json:"quoteText,omitempty"`
+	QuoteName       string            `json:"quoteName,omitempty"`
+	Forwarded       bool              `json:"forwarded,omitempty"`
+	Mentions        []string          `json:"mentions,omitempty"`
+	MentionAliases  map[string]string `json:"mentionAliases,omitempty"`
+	Filename        string            `json:"filename,omitempty"`
+	Path            string            `json:"path,omitempty"`
+	Ref             string            `json:"ref,omitempty"`
+	Thumbnail       []byte            `json:"thumbnail,omitempty"`
+	Waveform        []byte            `json:"waveform,omitempty"`
+	Seconds         uint32            `json:"seconds,omitempty"`
+	Expires         int64             `json:"expires,omitempty"`
 }
 
 type messageTransport interface {
@@ -90,6 +98,37 @@ func (s *messageService) setGroupMode(chat string, mode types.AddressingMode) {
 	s.modes[chat] = mode
 }
 
+func (s *session) changeTimer(ctx context.Context, r Request) error {
+	chat, err := parseJID(r.Chat)
+	if err != nil || chat == types.StatusBroadcastJID || r.Timer == nil {
+		return errors.New("Choose a chat and a disappearing message timer")
+	}
+	duration := time.Duration(*r.Timer) * time.Second
+	switch duration {
+	case whatsmeow.DisappearingTimerOff, whatsmeow.DisappearingTimer24Hours, whatsmeow.DisappearingTimer7Days, whatsmeow.DisappearingTimer90Days:
+	default:
+		return errors.New("Unsupported disappearing message timer")
+	}
+	at := time.Now()
+	if err := s.transport.SetDisappearingTimer(ctx, chat, duration, at); err != nil {
+		return errors.New("WhatsApp could not change disappearing messages. Check chat permissions and reconnect.")
+	}
+	s.messages.setTimer(r.Chat, *r.Timer, at.Unix())
+	s.messages.saveTimers()
+	s.emit(event{"type": "ack", "request": r.Request, "chat": r.Chat})
+	return nil
+}
+
+func (s *messageService) emitTimers() {
+	active := make(map[string]uint32)
+	for id, t := range s.timers {
+		if t.Duration != 0 {
+			active[id] = t.Duration
+		}
+	}
+	s.emit(event{"type": "timers", "timers": active, "history": true})
+}
+
 func (s *messageService) setTimer(chat string, seconds uint32, timestamp int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -97,10 +136,13 @@ func (s *messageService) setTimer(chat string, seconds uint32, timestamp int64) 
 	if old := s.timers[chat]; old.Timestamp <= timestamp && old != t {
 		s.timers[chat] = t
 		s.dirty = true
+		if old.Duration != seconds {
+			s.emit(event{"type": "timers", "timers": map[string]uint32{chat: seconds}})
+		}
 	}
 }
 
-func (s *messageService) close() {
+func (s *messageService) saveTimers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.dirty {
@@ -151,6 +193,11 @@ func (s *messageService) convert(evt *events.Message, history bool) any {
 			m.ID = evt.SourceWebMsg.GetKey().GetID()
 		}
 	}
+	// Albums arrive as a header and individual associated photo/video frames.
+	if child := msg.GetAssociatedChildMessage().GetMessage(); child != nil &&
+		(child.ImageMessage != nil || child.VideoMessage != nil) && !isViewOnce(msg) {
+		msg = child
+	}
 	var ci *waE2E.ContextInfo
 	if evt.IsViewOnce || isViewOnce(msg) {
 		m.Kind, m.Text = "unsupported", "View once · Open on your phone"
@@ -160,7 +207,11 @@ func (s *messageService) convert(evt *events.Message, history bool) any {
 		}
 		switch p.GetType() {
 		case waE2E.ProtocolMessage_EPHEMERAL_SETTING:
-			s.setTimer(chat, p.GetEphemeralExpiration(), p.GetEphemeralSettingTimestamp())
+			at := p.GetEphemeralSettingTimestamp()
+			if at == 0 {
+				at = m.Time
+			}
+			s.setTimer(chat, p.GetEphemeralExpiration(), at)
 			return nil
 		case waE2E.ProtocolMessage_REVOKE:
 			m.Kind = "delete"
@@ -173,6 +224,24 @@ func (s *messageService) convert(evt *events.Message, history bool) any {
 		m.Target = p.GetKey().GetID()
 		if m.Target == "" {
 			return nil
+		}
+	} else if update := msg.PollUpdateMessage; update != nil {
+		m.Kind, m.Target = "vote", update.GetPollCreationMessageKey().GetID()
+		if m.Target == "" || s.client.Store.MsgSecrets == nil || update.GetVote() == nil {
+			return nil
+		}
+		vote, err := s.client.DecryptPollVote(context.Background(), evt)
+		if err != nil {
+			return nil
+		}
+		m.Vote = new(ballot(vote.GetSelectedOptions(), update.GetSenderTimestampMS()))
+	} else if p := pollContent(msg); p != nil {
+		ci = p.ContextInfo
+		m.Poll = s.readPoll(evt, p)
+		if m.Poll == nil {
+			m.Kind, m.Text = "unsupported", "Poll · "+p.GetName()
+		} else {
+			m.Kind, m.Text = "poll", p.GetName()
 		}
 	} else if msg.ReactionMessage != nil || msg.EncReactionMessage != nil {
 		r := msg.ReactionMessage
@@ -193,7 +262,10 @@ func (s *messageService) convert(evt *events.Message, history bool) any {
 			return nil
 		}
 		m.Ref = mediaReference(msg, m.Kind)
+		m.previewMedia(msg)
+		m.Card = messageCard(msg)
 	}
+	m.ForwardingScore = ci.GetForwardingScore()
 	m.Forwarded = ci.GetIsForwarded() || ci.GetForwardingScore() > 0
 	m.Mentions = ci.GetMentionedJID()
 	// Preserve wire IDs in the text, including when quoting and forwarding.
@@ -302,6 +374,9 @@ func describe(m *waE2E.Message) (kind, text, filename string, ci *waE2E.ContextI
 		return "video", x.GetCaption(), "", x.ContextInfo
 	case m.AudioMessage != nil:
 		x := m.AudioMessage
+		if x.GetPTT() {
+			return "voice", x.GetCaption(), "", x.ContextInfo
+		}
 		return "audio", x.GetCaption(), "", x.ContextInfo
 	case m.DocumentMessage != nil:
 		x := m.DocumentMessage
@@ -313,15 +388,13 @@ func describe(m *waE2E.Message) (kind, text, filename string, ci *waE2E.ContextI
 	case m.StickerMessage != nil:
 		return "sticker", "", "", m.StickerMessage.ContextInfo
 	case m.ContactMessage != nil:
-		return "unsupported", "Contact · " + m.ContactMessage.GetDisplayName(), "", m.ContactMessage.ContextInfo
+		return "contact", "Contact · " + m.ContactMessage.GetDisplayName(), "", m.ContactMessage.ContextInfo
 	case m.LocationMessage != nil:
-		return "unsupported", "Location · " + m.LocationMessage.GetName(), "", m.LocationMessage.ContextInfo
-	case m.PollCreationMessage != nil || m.PollCreationMessageV2 != nil || m.PollCreationMessageV3 != nil:
-		for _, poll := range []*waE2E.PollCreationMessage{m.PollCreationMessage, m.PollCreationMessageV2, m.PollCreationMessageV3} {
-			if poll != nil {
-				return "unsupported", "Poll · " + poll.GetName(), "", poll.ContextInfo
-			}
-		}
+		x := m.LocationMessage
+		return "location", strings.TrimSuffix("Location · "+strings.TrimSpace(x.GetName()+" "+x.GetAddress()), " · "), "", x.ContextInfo
+	case pollContent(m) != nil:
+		poll := pollContent(m)
+		return "unsupported", "Poll · " + poll.GetName(), "", poll.ContextInfo
 	case m.SenderKeyDistributionMessage != nil || m.PollUpdateMessage != nil ||
 		m.PinInChatMessage != nil || m.KeepInChatMessage != nil || m.AlbumMessage != nil:
 		return

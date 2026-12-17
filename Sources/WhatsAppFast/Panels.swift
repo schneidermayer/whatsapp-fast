@@ -5,18 +5,26 @@ struct ChatActions: View {
     @ObservedObject var store: Store
     let id: String
     var body: some View {
-        Button(store.prefs.pinned.contains(id) ? "Unpin" : "Pin") { toggle(\.pinned) }
-        Button(store.prefs.muted.contains(id) ? "Unmute" : "Mute") { toggle(\.muted) }
-        Button(store.prefs.archived.contains(id) ? "Unarchive" : "Archive") { toggle(\.archived) }
-        Button("Chat info") { store.panel = .info(id) }
-    }
-    private func toggle(_ key: WritableKeyPath<Preferences, Set<String>>) {
-        if store.prefs[keyPath: key].contains(id) {
-            store.prefs[keyPath: key].remove(id)
-        } else {
-            store.prefs[keyPath: key].insert(id)
+        let archived = store.prefs.archived.contains(id)
+        let pinned = store.prefs.pinned.contains(id)
+        let unread = store.hasUnread(id)
+        Button(unread ? "Mark as read" : "Mark as unread", systemImage: unread ? "envelope.open" : "envelope") {
+            store.markRead(id, unread)
         }
-        store.preferencesChanged()
+        Button(archived ? "Unarchive" : "Archive", systemImage: "archivebox") { store.archive(id, !archived) }
+        if !archived {
+            Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") { store.pin(id, !pinned) }
+        }
+        if store.prefs.muted.contains(id) {
+            Button("Unmute", systemImage: "bell") { store.mute(id, until: 0) }
+        } else {
+            Menu("Mute", systemImage: "bell.slash") {
+                Button("8 hours") { store.mute(id, until: now + 8 * 3600) }
+                Button("1 week") { store.mute(id, until: now + 7 * 86400) }
+                Button("Always") { store.mute(id, until: -1) }
+            }
+        }
+        Button("Chat info", systemImage: "info.circle") { store.panel = .info(id) }
     }
 }
 
@@ -34,6 +42,8 @@ struct PreferencesView: View {
                 Section("On this Mac") {
                     Toggle("Share online and typing activity", isOn: $store.prefs.presence)
                     Toggle("Send read receipts", isOn: $store.prefs.receipts)
+                    Toggle("Automatically download small photos and stickers", isOn: Binding(
+                        get: { store.prefs.downloadPreviews == true }, set: { store.prefs.downloadPreviews = $0 }))
                     Toggle("Notify me about messages and calls", isOn: $store.prefs.notifications)
                         .disabled(store.demo || Bundle.main.bundleIdentifier == nil)
                         .onChange(of: store.prefs.notifications) {
@@ -51,21 +61,44 @@ struct PreferencesView: View {
                 }
                 Section("Linked device") {
                     Text(store.demo ? "Demo · offline" : store.user).textSelection(.enabled)
-                    Text(
-                        "This unofficial client saves messages, media and device keys locally. Pin, mute, archive and stars apply on this Mac."
-                    )
-                    .font(.callout).foregroundStyle(.secondary)
+                    Text("This unofficial client saves messages, media and device keys locally.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    if !store.demo {
+                        VStack(alignment: .leading) {
+                            Button("Import archived chats from WhatsApp for Mac") { store.importArchivedChats() }
+                            Text(store.archiveImport ?? "Adds matching chats to this Mac’s archive only.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        VStack(alignment: .leading) {
+                            Button("Import media previews from WhatsApp for Mac") { store.importPreviews() }
+                            Text(store.previewImport ?? "Copies small previews of matching photos and videos.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
                     Button("Log out…", role: .destructive) { unlink = true }.disabled(store.demo || !store.online)
                 }
             }.formStyle(.grouped)
-        }.frame(width: 430, height: 425)
-            .onChange(of: store.prefs) { store.preferencesChanged() }
+        }.frame(width: 450, height: 500)
+            .onChange(of: store.prefs) { old, _ in store.preferencesChanged(from: old) }
             .confirmationDialog("Unlink this device and remove its local chat cache?", isPresented: $unlink) {
                 Button("Log out", role: .destructive) {
                     store.panel = nil
                     store.send(Request(type: "logout"))
                 }
             }
+    }
+}
+
+enum MessageTimer: Int, CaseIterable {
+    case off = 0, day = 86400, week = 604800, ninetyDays = 7776000
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .day: "24 hours"
+        case .week: "7 days"
+        case .ninetyDays: "90 days"
+        }
     }
 }
 
@@ -88,6 +121,11 @@ struct InfoView: View {
 
     private var prompt: String {
         guard let action else { return "" }
+        if let seconds = action.timer, let timer = MessageTimer(rawValue: seconds) {
+            return timer == .off
+                ? "Turn off disappearing messages for new messages in this chat?"
+                : "Make new messages disappear for everyone in this chat after \(timer.title)?"
+        }
         let person = action.members?.first.map(store.name) ?? ""
         switch action.kind {
         case "leave": return "Leave this group?"
@@ -105,6 +143,20 @@ struct InfoView: View {
             Text(store.name(chat)).font(.title2.bold())
             if let number = CallDestination.phone(chat) { Text("+" + number).textSelection(.enabled) }
             CallButtons(store: store, chat: chat, expanded: true)
+            Button("Media, links and files") { store.browseMedia(in: chat) }
+                .accessibilityIdentifier("chat.media")
+            if chat != store.user && store.contacts[chat]?.members != [] {
+                Picker("Disappearing messages", selection: Binding(
+                    get: { store.timers[chat] ?? 0 },
+                    set: { action = Request(type: "timer", chat: chat, timer: $0) }
+                )) {
+                    ForEach(MessageTimer.allCases, id: \.self) { timer in
+                        Text(timer.title).tag(timer.rawValue)
+                    }
+                }
+                .accessibilityIdentifier("disappearingMessages")
+                .disabled(!store.online || store.pending.values.contains { $0.type == "timer" && $0.chat == chat })
+            }
             if chat.hasSuffix("@g.us") {
                 if manager {
                     HStack {
@@ -178,9 +230,14 @@ struct RecipientView: View {
     @State private var members = Set<String>()
     @State private var title = ""
     @State private var group = false
-    @State private var selected: String?
+    init(store: Store, panel: Panel) {
+        self.store = store
+        self.panel = panel
+        if case .group = panel { _group = State(initialValue: true) }
+    }
 
-    private var forwarding: Message? {
+
+    private var forwarding: [Message]? {
         if case .forward(let m) = panel { return m }
         return nil
     }
@@ -191,11 +248,18 @@ struct RecipientView: View {
         return CallDestination.phone(jid) == nil ? nil : jid
     }
     private var candidates: [String] {
-        let ids = Set(store.contacts.keys).union(store.chats.map(\.id)).union([store.user])
-        var result = ids.filter { id in
-            !id.isEmpty && (!group || (id != store.user && !id.hasSuffix("@g.us")))
+        let recent = [store.user] + store.chats.map(\.id)
+        var seen = Set<String>()
+        func eligible(_ id: String) -> Bool {
+            !id.isEmpty && id != statusID && seen.insert(id).inserted
+                && store.contacts[id]?.members != [] && store.contacts[id]?.community != id
+                && (!group || (id != store.user && !id.hasSuffix("@g.us")))
                 && (search.isEmpty || store.name(id).localizedCaseInsensitiveContains(search) || id.contains(search))
-        }.sorted { store.name($0).localizedStandardCompare(store.name($1)) == .orderedAscending }
+        }
+        var result = recent.filter(eligible)
+        result += store.contacts.keys.filter(eligible).sorted {
+            store.name($0).localizedStandardCompare(store.name($1)) == .orderedAscending
+        }
         if let number = Self.phoneID(search), !result.contains(number), !group || number != store.user {
             result.insert(number, at: 0)
         }
@@ -216,12 +280,10 @@ struct RecipientView: View {
                     }.disabled(
                         members.isEmpty || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || !store.online)
-                } else if let m = forwarding {
-                    Button("Forward") {
-                        guard let selected else { return }
-                        store.send(Request(type: "forward", chat: selected, message: m))
-                        store.open(selected)
-                    }.disabled(selected == nil || !store.online)
+                } else if let messages = forwarding {
+                    Button("Forward") { store.forward(messages, to: members) }
+                        .disabled(members.isEmpty || !store.online)
+                        .accessibilityIdentifier("forward.confirm")
                 } else {
                     Button("New group") {
                         group = true
@@ -233,13 +295,32 @@ struct RecipientView: View {
                 TextField("Group name", text: $title)
                 Text("\(members.count) selected").foregroundStyle(.secondary)
             }
+            if let messages = forwarding {
+                HStack {
+                    if let m = messages.first, messages.count == 1 {
+                        if m.media { Thumbnail(message: m, size: 36) }
+                        Text(m.preview).lineLimit(2)
+                    } else { Text("\(messages.count) messages") }
+                    Spacer()
+                    Text("\(members.count) / \(Forwarding.limit(messages))").foregroundStyle(.secondary)
+                }
+                if !members.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(members.sorted(), id: \.self) { id in
+                                Button { members.remove(id) } label: {
+                                    Label(store.name(id), systemImage: "xmark.circle.fill")
+                                }
+                            }
+                        }
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+            }
             TextField("Search or enter an international number", text: $search).textFieldStyle(.roundedBorder)
             List(candidates, id: \.self) { id in
                 Button {
-                    if group {
+                    if group || forwarding != nil {
                         if !members.insert(id).inserted { members.remove(id) }
-                    } else if forwarding != nil {
-                        selected = id
                     } else {
                         store.open(id)
                     }
@@ -248,11 +329,13 @@ struct RecipientView: View {
                         Avatar(store: store, jid: id, size: 35)
                         Text(store.name(id))
                         Spacer()
-                        if members.contains(id) || selected == id {
+                        if members.contains(id) {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.jade)
                         }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                    .accessibilityIdentifier("recipient." + id)
+                    .disabled(forwarding.map { !Forwarding.canSelect(id, in: members, for: $0) } ?? false)
             }
         }.padding().frame(width: 408, height: 490)
     }

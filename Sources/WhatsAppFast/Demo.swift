@@ -13,8 +13,9 @@ extension Store {
         let mia = people[0].id
         let jonas = people[1].id
         let band = Contact(id: group, name: "Thursday Sessions", group: true, members: [mia, jonas, me], admins: [me])
-        let friends = Contact(id: "12001@g.us", name: "Weekend hikes", group: true, members: people.map(\.id))
-        try db.save("contacts", Dictionary(uniqueKeysWithValues: (people + [band, friends]).map { ($0.id, $0) }))
+        let community = Contact(id: "12002@g.us", name: "Outdoor club", group: true, community: "12002@g.us")
+        let friends = Contact(id: "12001@g.us", name: "Weekend hikes", group: true, members: people.map(\.id), community: community.id)
+        try db.save("contacts", Dictionary(uniqueKeysWithValues: (people + [band, friends, community]).map { ($0.id, $0) }))
         try db.save("self", me)
         try db.save(
             "calls",
@@ -50,6 +51,11 @@ extension Store {
         for (i, p) in people.enumerated() {
             items.append(Message(chat: p.id, sender: p.id, time: now - 240 - (i * i * 2000), text: snippets[i]))
         }
+        let audio = Message(id: "voice", chat: jonas, sender: jonas, time: now - 2300, kind: "voice",
+            waveform: Data((0..<64).map { UInt8(8 + ($0 * 37) % 79) }), seconds: 12)
+        let link = Message(id: "link", chat: mia, sender: mia, time: now - 400, text: "https://example.org/studio",
+            card: MessageCard(title: "Studio sessions", detail: "example.org", url: URL(string: "https://example.org/studio")))
+        try db.ingest([audio, link], unread: false)
         try db.ingest(Array(items.prefix(10)), unread: false)
         try db.ingest(Array(items.dropFirst(10).prefix(2)), unread: true)
         try db.ingest(Array(items.dropFirst(12)), unread: false)
@@ -65,6 +71,25 @@ extension Store {
             return
         }
         guard let chat = r.chat else { return }
+        switch r.type {
+        case "archive", "pin", "mute":
+            let change = ChatSetting(
+                chat: chat, archived: r.type == "archive" ? r.active : nil,
+                pinned: r.type == "pin" ? r.active : nil, mutedUntil: r.type == "mute" ? r.time : nil)
+            receive(Event(type: "settings", settings: [change]))
+            return
+        case "star":
+            receive(Event(type: "star", chat: chat, id: r.message?.id, active: r.active))
+            return
+        case "markRead":
+            receive(Event(type: "markRead", chat: chat, time: r.time, active: r.active))
+            return
+        default: break
+        }
+        if r.type == "timer", let seconds = r.timer {
+            receive(Event(type: "timers", timers: [chat: seconds]))
+            return
+        }
         if r.type == "groupAction", var group = contacts[chat] {
             let member = r.members?.first ?? ""
             switch r.kind {
@@ -88,15 +113,29 @@ extension Store {
         var m = Message(
             chat: chat, sender: user, mine: true, kind: r.kind ?? "text", text: r.text ?? "",
             mentions: r.mentions, path: r.path, expires: chat == statusID ? now + 86400 : nil, receipt: "read")
+        if let seconds = timers[chat] { m.expires = m.time + seconds }
         switch r.type {
+        case "poll":
+            m.kind = "poll"
+            m.poll = Poll(options: r.options ?? [], limit: r.active == true ? 0 : 1)
+        case "vote":
+            m.kind = "vote"
+            m.target = r.message?.id
+            m.vote = Ballot(choices: (r.options ?? []).map(Poll.hash), timestamp: Int(Date().timeIntervalSince1970 * 1000))
         case "send":
+            m.seconds = r.seconds
+            m.waveform = r.waveform
             m.quote = r.message?.id
             m.quoteName = r.message?.sender
             m.quoteText = r.message?.preview
             m.filename = r.path.map { URL(fileURLWithPath: $0).lastPathComponent }
         case "forward":
+            m.seconds = r.message?.seconds
+            m.waveform = r.message?.waveform
+            m.thumbnail = r.message?.thumbnail
             m.kind = r.message?.kind ?? "text"
             m.forwarded = true
+            m.forwardingScore = (r.message?.forwardingScore ?? 0) + 1
             m.text = r.message?.text ?? ""
             m.path = r.message?.path
             m.filename = r.message?.filename

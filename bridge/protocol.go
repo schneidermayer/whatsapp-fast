@@ -23,8 +23,13 @@ type Request struct {
 	Text     string   `json:"text"`
 	Sender   string   `json:"sender"`
 	Path     string   `json:"path"`
+	Seconds  uint32   `json:"seconds"`
+	Waveform []byte   `json:"waveform"`
 	Kind     string   `json:"kind"`
 	Active   bool     `json:"active"`
+	Time     int64    `json:"time"`
+	Timer    *uint32  `json:"timer"`
+	Options  []string `json:"options"`
 	Mentions []string `json:"mentions"`
 	Members  []string `json:"members"`
 	IDs      []string `json:"ids"`
